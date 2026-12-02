@@ -1,0 +1,9 @@
+{
+  "data": {
+    "104": {"high": 252, "highTime": 1788901396, "low": 245, "lowTime": 1788901434},
+    "103": {"high": 121, "highTime": 1788901400, "low": 118, "lowTime": 1788901412},
+    "102": {"high": 1755000, "highTime": 1788901219, "low": 1741000, "lowTime": 1788901300},
+    "202": {"high": 8050000, "highTime": 1788899999, "low": null, "lowTime": null},
+    "203": {"high": null, "highTime": null, "low": 1499000000, "lowTime": 1788841234}
+  }
+}

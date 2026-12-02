@@ -1,0 +1,12 @@
+{
+  "data": {
+    "104": {"avgHighPrice": 250, "highPriceVolume": 900000, "avgLowPrice": 244, "lowPriceVolume": 300000},
+    "201": {"avgHighPrice": 180000, "highPriceVolume": 10, "avgLowPrice": 178000, "lowPriceVolume": 4},
+    "103": {"avgHighPrice": 120, "highPriceVolume": 2000000, "avgLowPrice": 118, "lowPriceVolume": 1800000},
+    "102": {"avgHighPrice": 1750000, "highPriceVolume": 300, "avgLowPrice": 1740000, "lowPriceVolume": 350},
+    "202": {"avgHighPrice": 8000000, "highPriceVolume": 2, "avgLowPrice": null, "lowPriceVolume": 0},
+    "203": {"avgHighPrice": null, "highPriceVolume": 0, "avgLowPrice": 1500000000, "lowPriceVolume": 1},
+    "204": {"avgHighPrice": 210.5, "highPriceVolume": 4400, "avgLowPrice": 205.25, "lowPriceVolume": 5000}
+  },
+  "timestamp": 1788897600
+}

@@ -1,0 +1,7 @@
+[
+  {"examine": "Synthetic test fixture: an amulet.", "id": 101, "members": true, "lowalch": 20000, "limit": 8, "value": 50000, "highalch": 30000, "icon": "Synthetic amulet.png", "name": "Synthetic amulet"},
+  {"examine": "Synthetic test fixture: a sword.", "id": 102, "members": true, "lowalch": 48000, "limit": 70, "value": 120000, "highalch": 72000, "icon": "Synthetic sword.png", "name": "Synthetic sword"},
+  {"examine": "Synthetic test fixture: a rune.", "id": 103, "members": false, "lowalch": 70, "limit": 18000, "value": 175, "highalch": 105, "icon": "Synthetic rune.png", "name": "Synthetic rune"},
+  {"examine": "Synthetic test fixture: a cannonball.", "id": 104, "members": true, "lowalch": 2, "limit": 11000, "value": 5, "highalch": 3, "icon": "Synthetic cannonball.png", "name": "Synthetic cannonball"},
+  {"examine": "Synthetic test fixture: some bones.", "id": 105, "members": true, "lowalch": 1, "limit": 13000, "value": 1, "highalch": 1, "icon": "Synthetic bones.png", "name": "Synthetic bones"}
+]

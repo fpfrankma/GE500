@@ -1,0 +1,19 @@
+# GE500 schedule for Linux/macOS cron. Install with `crontab -e`; replace
+# /path/to/ge500 with your checkout. Times assume the cron daemon runs in UTC
+# (on a machine in another timezone, shift them, or set CRON_TZ=UTC where your
+# cron supports it).
+#
+# Collector: 7 minutes past every hour. `run collect` is idempotent and
+# self-healing, so this one line does everything: newest hour + 72h gap heal,
+# 5-minute bars, /latest snapshots, the trailing 7 daily windows, and a mapping
+# refresh when it is older than 20h. An early or duplicate fire is harmless:
+# intervals are only fetched once the source has finalised them, and a lockfile
+# stops overlapping runs.
+7 * * * *   cd /path/to/ge500 && .venv/bin/python -m ge500 run collect >> "$HOME/.ge500/logs/cron.log" 2>&1
+
+# Daily derive + publish. The previous UTC day's /24h window is final from 00:20
+# and is collected by the 01:07 run, so publish after that.
+35 2 * * *  cd /path/to/ge500 && ( .venv/bin/python -m ge500 analytics derive && .venv/bin/python -m ge500 publish run ) >> "$HOME/.ge500/logs/publish.log" 2>&1
+
+# Optional: a daily health report you actually look at (exit code 1 = unhealthy).
+45 2 * * *  cd /path/to/ge500 && .venv/bin/python -m ge500 health >> "$HOME/.ge500/logs/health.log" 2>&1

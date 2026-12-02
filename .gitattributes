@@ -1,0 +1,6 @@
+# Text is stored and checked out with LF line endings, so shell scripts and
+# tests behave the same on Linux, macOS and Windows.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.woff2 binary

@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ge500"
+version = "0.1.0"
+description = "GE500: an Old School RuneScape Grand Exchange market-data platform (collector, Postgres, index engine, research, read models)"
+requires-python = ">=3.13"
+dependencies = [
+    "requests>=2.31",
+    "psycopg[binary]>=3.2",
+    "python-dotenv>=1.0",
+    "pandas>=3.0",
+    "numpy>=1.26",
+    "matplotlib>=3.8",
+    "tabulate>=0.9",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.setuptools.packages.find]
+include = ["ge500*"]
+
+[tool.pytest.ini_options]
+markers = [
+    "db: requires a PostgreSQL test database (GE500_TEST_DATABASE_URL)",
+    "live: hits the live prices.runescape.wiki API (excluded by default)",
+]
+addopts = "-m 'not live'"
+# pandas.read_sql on a psycopg 3 connection works; pandas warns because it only
+# formally tests SQLAlchemy connections. The project deliberately has no ORM.
+filterwarnings = ["ignore:pandas only supports SQLAlchemy:UserWarning"]

@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+*.egg-info/
+.pytest_cache/
+logs/
+output/
+web/node_modules/
+web/.next/
+web/.env.local
+web/tsconfig.tsbuildinfo
+# operator-supplied data (see data/README.md); datasets never go in git
+data/*.csv
+build/
+dist/
