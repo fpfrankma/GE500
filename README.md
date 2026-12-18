@@ -232,3 +232,7 @@ of Jagex Ltd.
   `next build` prerenders pages from the published tables, so it needs one too.
 - **Next.js 15 bundles a PostCSS version with open advisories** that are fixed
   only in Next 16; PostCSS runs at build time only.
+
+## License
+
+Code: MIT. See [LICENSE](LICENSE). The repository ships no market data. The optional update calendar is built by each operator from the OSRS Wiki, whose text is CC BY-NC-SA 3.0, and is not covered by this license.
