@@ -18,6 +18,7 @@ import logging
 import numpy as np
 import pandas as pd
 
+from ge500.flip.backtest import current_panel_only
 from ge500.flip.tax import EXEMPT_NAMES, NOT_RESELLABLE, ge_tax, net_margin
 
 log = logging.getLogger(__name__)
@@ -72,6 +73,7 @@ def persistence(conn, hours: int = 168) -> pd.DataFrame:
             FROM {table} o JOIN items i USING (item_id)
             WHERE o.interval_start > now() - (%(h)s || ' hours')::interval""",
         conn, params={"h": hours})
+    df = current_panel_only(df, pd.Timedelta(minutes=5) if label == "5m" else pd.Timedelta(hours=1)).copy()
     for col in ("hi", "lo", "hv", "lv"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
     df["exempt"] = df["name"].isin(EXEMPT_NAMES)

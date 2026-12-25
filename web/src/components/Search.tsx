@@ -18,6 +18,8 @@ export function Search() {
   const [hits, setHits] = useState<Hit[]>([]);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const hitsFor = useRef(""); // the text the list belongs to
+  const goToFirst = useRef(false); // Enter came before its list
   const boxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -37,6 +39,9 @@ export function Search() {
         if (!res.ok) return;
         const data = (await res.json()) as { results: Hit[] };
         setHits(data.results);
+        hitsFor.current = term;
+        if (goToFirst.current && data.results[0]) go(data.results[0]);
+        goToFirst.current = false;
         setActive(0);
         setOpen(true);
       } catch {
@@ -79,7 +84,10 @@ export function Search() {
       <input
         ref={inputRef}
         value={q}
-        onChange={(e) => setQ(e.target.value)}
+        onChange={(e) => {
+          goToFirst.current = false;
+          setQ(e.target.value);
+        }}
         onFocus={() => hits.length > 0 && setOpen(true)}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") {
@@ -88,9 +96,11 @@ export function Search() {
           } else if (e.key === "ArrowUp") {
             e.preventDefault();
             setActive((i) => Math.max(i - 1, 0));
-          } else if (e.key === "Enter" && hits[active]) {
+          } else if (e.key === "Enter") {
             e.preventDefault();
-            go(hits[active]);
+            // The list can still be the one for the text before the last keystroke
+            if (hitsFor.current !== q.trim()) goToFirst.current = true;
+            else if (hits[active]) go(hits[active]);
           } else if (e.key === "Escape") {
             setOpen(false);
             inputRef.current?.blur();

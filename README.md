@@ -34,7 +34,7 @@ flowchart LR
     A["Analytics<br/>daily_price_stats, sectors,<br/>point-in-time index engine, anomaly policy"]
     R["Research desk<br/>finders, due-diligence checks,<br/>event studies, packets"]
     P["Publish<br/>read models; index levels tagged<br/>OBSERVED / RECONSTRUCTED / BACKCAST"]
-    W["Next.js site<br/>reads only; server-rendered SVG charts"]
+    W["Next.js site<br/>reads only, apart from its page counter;<br/>server-rendered SVG charts"]
     API --> C --> PG
     API --> B
     WG --> B --> PG

@@ -154,7 +154,8 @@ export default async function MethodologyPage() {
           selection window — median rather than mean, so a single enormous day cannot buy
           an item a place in the index. The top 500 are selected, with a 20% rank buffer:
           an existing constituent is kept while it ranks inside 600, and a new item enters
-          only inside 400. This limits membership churn from rank noise.
+          when it ranks inside 400 and a seat is free. Seats still empty after that go to
+          the best-ranked items left. This limits membership churn from rank noise.
         </p>
         <p>
           Weights are proportional to median daily traded value, then capped at{" "}
@@ -166,8 +167,9 @@ export default async function MethodologyPage() {
           float, so no true market capitalisation exists. Traded value is the honest
           analogue: it measures economic significance, and moving an item&rsquo;s weight
           requires moving real volume, which is expensive. The 2% cap was chosen as the
-          loosest cap that keeps the maximum single-item daily index impact at or below
-          1%, while still leaving roughly three-quarters of index weight determined by
+          loosest cap that keeps the maximum single-item daily index impact at a rebalance at
+          or below 1% (2% times the 50% daily speed limit; a weight that has drifted above
+          2% since can move it a little more), while still leaving roughly three-quarters of index weight determined by
           traded value rather than by the cap itself.
         </p>
 

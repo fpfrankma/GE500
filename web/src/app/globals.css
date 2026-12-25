@@ -538,8 +538,8 @@ a:hover {
   position: absolute;
   top: calc(100% + 5px);
   right: 0;
-  left: 0;
-  min-width: 300px;
+  width: max(100%, 300px);
+  max-width: calc(100vw - 24px);
   background: var(--bg-panel);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);

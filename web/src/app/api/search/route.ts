@@ -1,12 +1,13 @@
 import { NextResponse } from "next/server";
+import { searchTerm } from "@/lib/params";
 import { searchItems } from "@/lib/queries";
 
 export const revalidate = 300;
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const q = (searchParams.get("q") ?? "").slice(0, 64);
-  if (q.trim().length < 2) {
+  const q = searchTerm(searchParams.get("q") ?? "");
+  if (q.length < 2) {
     return NextResponse.json({ results: [] });
   }
   const items = await searchItems(q, 12);

@@ -18,8 +18,8 @@ const nextConfig = {
     ];
   },
   experimental: {
-    // Market pages tolerate minutes of staleness; this keeps DB load flat under
-    // a traffic spike because rendered HTML is reused.
+    // How long one visitor's browser reuses a page it has already shown. What
+    // spares the database for everybody is `revalidate` in each page.
     staleTimes: { dynamic: 300, static: 900 },
   },
 };

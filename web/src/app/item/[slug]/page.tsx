@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 import { LineChart } from "@/components/Chart";
 import { Panel, QuoteHeader, Stat } from "@/components/Panels";
 import {
@@ -18,6 +18,7 @@ import {
   getItemSeries,
   getLatestObservation,
 } from "@/lib/queries";
+import { parseItemId } from "@/lib/params";
 import { Beacon } from "@/components/Beacon";
 
 export const revalidate = 300;
@@ -31,11 +32,6 @@ const TIER_LABEL: Record<string, string> = {
   no_trades: "No recent trades",
 };
 
-function parseId(slug: string): number | null {
-  const match = /^(\d+)(?:-|$)/.exec(slug);
-  return match ? Number(match[1]) : null;
-}
-
 export async function generateStaticParams() {
   const items = await getIndexableItems(200);
   return items.map((i) => ({ slug: `${i.itemId}-${i.slug}` }));
@@ -47,7 +43,7 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await params;
-  const id = parseId(slug);
+  const id = parseItemId(slug);
   const item = id === null ? null : await getItem(id);
   if (!item) return { title: "Item not found" };
   return {
@@ -63,7 +59,7 @@ export default async function ItemPage({
   params: Promise<{ slug: string }>;
 }) {
   const { slug } = await params;
-  const id = parseId(slug);
+  const id = parseItemId(slug);
   if (id === null) notFound();
 
   const [item, meta, series, latest] = await Promise.all([
@@ -73,6 +69,8 @@ export default async function ItemPage({
     getLatestObservation(id),
   ]);
   if (!item) notFound();
+  // One address per item: any other text after the id would be one more page to render and keep
+  if (slug !== `${item.itemId}-${item.slug}`) permanentRedirect(`/item/${item.itemId}-${item.slug}`);
 
   const spread =
     latest?.highPrice != null && latest?.lowPrice != null && latest.lowPrice > 0
@@ -170,7 +168,7 @@ export default async function ItemPage({
             <>
               <div className="stat-grid" style={{ border: "none" }}>
                 <Stat
-                  label="Instant-buy average"
+                  label="Latest instant-buy"
                   value={fmtGpExact(latest.highPrice)}
                   sub={
                     latest.highTime
@@ -179,7 +177,7 @@ export default async function ItemPage({
                   }
                 />
                 <Stat
-                  label="Instant-sell average"
+                  label="Latest instant-sell"
                   value={fmtGpExact(latest.lowPrice)}
                   sub={
                     latest.lowTime

@@ -123,8 +123,10 @@ and the methodology does not pretend otherwise.
 
 A **rank buffer of 20%** applies: an incumbent is retained while it
 ranks within 120% of the target count, and a non-incumbent
-enters only inside 80% of it. This reduces membership churn
-caused by rank noise near the boundary.
+enters when it ranks inside 80% of it. Incumbents are seated first, then those
+newcomers in order of rank while seats last; seats still empty after that go to
+the best-ranked items left. This reduces membership churn caused by rank noise
+near the boundary.
 
 ### 4.3 Weighting
 
@@ -215,7 +217,8 @@ constituent.**
 A constituent that stops trading holds its last known price for valuation
 (never zero, and never dropped mid-period), and is removed at the next
 rebalance because it fails the recent-price and coverage tests. The share of
-index weight being valued on a stale price is tracked and published.
+index weight being valued on a stale price is computed with every run; the site
+doesn't show it yet.
 
 ### 6.2 Anomalous prices — circuit breaker
 
@@ -234,8 +237,10 @@ Consequences, all of them intended:
 * A genuine repricing larger than the limit is **admitted in full over
   consecutive days** rather than permanently suppressed, so a real
   update-driven move still reaches the index.
-* A spike that reverts is never fully admitted and unwinds by itself.
-* A single constituent can move the index by at most `weight × L` on any day.
+* A one-day spike larger than the limit is never fully admitted, and unwinds by
+  itself when the price returns. A spike within the limit passes, both ways.
+* A single constituent can move the index by at most `weight × L` on any day,
+  with the weight it has on that day, which can have drifted above the cap.
 * It uses no future information: nothing that happens later changes the value of
   a day.
 
@@ -252,7 +257,7 @@ rejected because it can only be implemented as a revised or lagged index.
 | Weights | Reset to capped targets at each rebalance; drift freely between |
 | Newly released items | Ineligible until 60 days of history and the coverage test are satisfied; no exception for size |
 | Removed / delisted items | Held at last price to the period end, then dropped; the divisor absorbs the removal |
-| Emergency removal | An item losing GE tradeability mid-period is removed at its last valid price with a divisor adjustment |
+| Emergency removal | None. An item that loses GE tradeability mid-period is held at its last price like any other that stops trading |
 
 ## 8. No-lookahead guarantee
 

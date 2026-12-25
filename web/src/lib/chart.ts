@@ -38,9 +38,12 @@ export function geometry(
   return { width, height, pad, min, max, x, y, points };
 }
 
+const STRENGTH: Record<Tier, number> = { OBSERVED: 2, RECONSTRUCTED: 1, BACKCAST: 0 };
+
 /** Split the series into consecutive runs sharing a provenance tier, so each
  *  run can be drawn in its own style. Runs overlap by one point so the line
- *  has no visual gap at a transition. */
+ *  has no visual gap at a transition. The piece between two tiers belongs to the
+ *  weaker one: a move into a reconstructed point wasn't observed. */
 export function provenanceRuns(
   points: ChartPoint[]
 ): { tier: Tier; from: number; to: number }[] {
@@ -51,8 +54,9 @@ export function provenanceRuns(
   for (let i = 1; i < points.length; i++) {
     const tier = points[i].provenance ?? current;
     if (tier !== current) {
-      runs.push({ tier: current, from: start, to: i });
-      start = i;
+      const at = STRENGTH[tier] < STRENGTH[current] ? i - 1 : i;
+      if (at > start) runs.push({ tier: current, from: start, to: at });
+      start = at;
       current = tier;
     }
   }

@@ -1,3 +1,4 @@
+import { likeEscape } from "@/lib/params";
 import { num, query, queryOne } from "./db";
 import type { Tier } from "./provenance";
 
@@ -318,11 +319,14 @@ const SCREEN_SQL: Record<ScreenKind, { where: string; order: string }> = {
   active_volume: { where: "total_volume IS NOT NULL", order: "total_volume DESC" },
   volatile: { where: "volatility_30d IS NOT NULL", order: "volatility_30d DESC" },
   new_highs: {
-    where: "price IS NOT NULL AND high_30d IS NOT NULL AND price >= high_30d",
+    // Beats the 30 days before it, as the counters in breadth_daily do
+    where: `price IS NOT NULL AND price > (SELECT d.high_30d FROM daily_price_stats d
+             WHERE d.item_id = item_daily_snapshot.item_id AND d.date = item_daily_snapshot.date - 1)`,
     order: "traded_value DESC NULLS LAST",
   },
   new_lows: {
-    where: "price IS NOT NULL AND low_30d IS NOT NULL AND price <= low_30d",
+    where: `price IS NOT NULL AND price < (SELECT d.low_30d FROM daily_price_stats d
+             WHERE d.item_id = item_daily_snapshot.item_id AND d.date = item_daily_snapshot.date - 1)`,
     order: "traded_value DESC NULLS LAST",
   },
   unusual: {
@@ -330,6 +334,17 @@ const SCREEN_SQL: Record<ScreenKind, { where: string; order: string }> = {
     order: "volume_ratio_30d DESC",
   },
 };
+
+/** What an empty "unusual volume" list means: nothing stood out, or there is
+ *  nothing to compare with yet (a ratio needs days from the same source). */
+export async function unusualVolumeNote(): Promise<string> {
+  const row = await queryOne<{ n: string }>(
+    `SELECT count(volume_ratio_30d) AS n FROM item_daily_snapshot WHERE in_ge500`
+  );
+  return Number(row?.n ?? 0) > 0
+    ? "No constituent traded at three times its normal volume."
+    : "Normal volumes aren't known yet: too few days since the data source changed.";
+}
 
 /** Screens are restricted to index-eligible items by default: a "top gainer"
  *  drawn from untradeable junk is noise, not news. */
@@ -421,6 +436,8 @@ export async function getItemSeries(
        SELECT date, representative_price AS value, total_volume
        FROM daily_price_stats
        WHERE item_id = $1 AND representative_price IS NOT NULL
+         -- derive runs before publish: the chart ends on the day the rest of the page shows
+         AND date <= coalesce((SELECT max(date) FROM item_daily_snapshot WHERE item_id = $1), 'infinity')
          AND ($2::int IS NULL OR date >= (SELECT max(date) FROM daily_price_stats
                                           WHERE item_id = $1) - ($2::int || ' days')::interval)
        ORDER BY date),
@@ -538,10 +555,10 @@ export async function searchItems(q: string, limit = 12): Promise<ItemRow[]> {
     `SELECT ${ITEM_COLUMNS} FROM item_daily_snapshot
      WHERE name ILIKE $1
      ORDER BY (lower(name) = lower($2)) DESC,
-              (lower(name) LIKE lower($2) || '%') DESC,
+              starts_with(lower(name), lower($2)) DESC,
               median_tv_90d DESC NULLS LAST
      LIMIT $3`,
-    [`%${term}%`, term, limit]
+    [`%${likeEscape(term)}%`, term, limit]
   );
   return rows.map(mapItem);
 }

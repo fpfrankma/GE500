@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { isDate } from "@/lib/params";
 import { notFound } from "next/navigation";
 import { Panel, Stat } from "@/components/Panels";
 import { fmtDateLong, fmtGp, fmtIndex, fmtPct, itemHref, sectorSlug, toneOf } from "@/lib/format";
@@ -43,7 +44,7 @@ export async function generateMetadata({
   params: Promise<{ date: string }>;
 }): Promise<Metadata> {
   const { date } = await params;
-  const report = await getReport(date);
+  const report = isDate(date) ? await getReport(date) : null;
   if (!report) return { title: "Report not found" };
   return {
     title: `${report.headline} — ${date}`,
@@ -58,7 +59,7 @@ export default async function ReportPage({
   params: Promise<{ date: string }>;
 }) {
   const { date } = await params;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) notFound();
+  if (!isDate(date)) notFound();
   const report = await getReport(date);
   if (!report) notFound();
 

@@ -39,12 +39,16 @@ def _pct(x: float | None, digits: int = 2) -> str:
     return f"{x * 100:+.{digits}f}%"
 
 
+LITTLE = 0.0015         # below this a day is called little changed
+EVEN = 0.05             # advancers and decliners closer than this are no majority
+
+
 def _direction(x: float | None) -> str:
     if x is None:
         return "was unchanged"
-    if x > 0.0015:
+    if x > LITTLE:
         return "finished higher"
-    if x < -0.0015:
+    if x < -LITTLE:
         return "finished lower"
     return "finished little changed"
 
@@ -113,7 +117,7 @@ def gather_facts(conn: psycopg.Connection, report_date: Date | None = None) -> d
         losers = cur.fetchall()
         cur.execute(
             _DAY + """SELECT name, slug, traded_value, ret_1d, sector FROM report_day
-               WHERE traded_value IS NOT NULL ORDER BY traded_value DESC, item_id LIMIT 5""", {"d": target})
+               WHERE in_ge500 AND traded_value IS NOT NULL ORDER BY traded_value DESC, item_id LIMIT 5""", {"d": target})
         active = cur.fetchall()
         # Same-day value only: the series restarts after a source-panel change,
         # and an older value would describe a different population of trades.
@@ -171,11 +175,15 @@ def compose(facts: dict) -> tuple[str, str, list[str]]:
 
     # breadth agreement / disagreement is the editorial point of the whole site
     if breadth and breadth.get("pct_up") is not None and ret is not None:
-        pct_up = breadth["pct_up"]
-        agrees = (ret > 0 and pct_up > 0.5) or (ret < 0 and pct_up < 0.5)
-        clause = (f"{pct_up * 100:.0f}% of the {breadth['n_comparable']:,} comparable "
-                  f"constituents advanced")
-        if agrees:
+        # Advancers against decliners: many items don't move at all, so "less than half rose" isn't "most fell"
+        pct_up, pct_down = breadth["pct_up"], breadth.get("pct_down")
+        clause = (f"{pct_up * 100:.0f}% of the {breadth['n_comparable']:,} comparable constituents advanced"
+                  + (f" and {pct_down * 100:.0f}% declined" if pct_down is not None else ""))
+        pct_down = 1 - pct_up if pct_down is None else pct_down
+        lead = pct_up - pct_down
+        if abs(ret) <= LITTLE or abs(lead) < EVEN:
+            parts.append(f"Breadth: {clause}.")
+        elif ret * lead > 0:
             parts.append(f"Breadth confirmed the move: {clause}.")
         else:
             parts.append(f"Breadth disagreed with the headline: {clause}, "

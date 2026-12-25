@@ -91,7 +91,8 @@ export default async function Ge500Page() {
           <div className="note" style={{ margin: 14 }}>
             <strong>Read this before the weights.</strong> Traded value on the Grand
             Exchange is heavily concentrated in durable combat equipment. Equipment and
-            accessories account for {fmtPct(equipmentWeight, 1, false)} of GE500 today.
+            accessories were given {fmtPct(equipmentWeight, 1, false)} of GE500 at the last
+            quarterly rebalance; prices have moved the shares a little since.
             That is a real property of the market, not an artefact of the index — but it
             does mean GE500 is dominated by gear turnover.
           </div>
@@ -109,7 +110,11 @@ export default async function Ge500Page() {
                 {composition.map((c) => (
                   <tr key={c.sector}>
                     <td className="name">
-                      <Link href={`/sector/${sectorSlug(c.sector)}`}>{c.sector}</Link>
+                      {c.sector === "Unclassified" ? (
+                        c.sector
+                      ) : (
+                        <Link href={`/sector/${sectorSlug(c.sector)}`}>{c.sector}</Link>
+                      )}
                     </td>
                     <td className="num">{c.count}</td>
                     <td className="num">{fmtPct(c.weight, 1, false)}</td>

@@ -9,10 +9,12 @@ To deploy billions you have to hold positions for days and earn a directional
 return rather than a spread. That is a different strategy with a different risk
 profile, and this module tests it over the daily history that has prices for both sides.
 
-Execution is modelled pessimistically by default: `cross_spread=True` buys at the
-instant-buy benchmark and sells at the instant-sell benchmark, so every round
-trip pays the full spread in both directions plus the sale tax of the day (1%, 2% from 29 May 2025). A patient
-trader does better than that; nothing here assumes they will.
+How orders execute is a named choice (`SwingParams.execution`), because it decides
+every result. The default, "mid", trades at the midpoint: it shows whether the
+signal predicts anything and can't be achieved in practice. "cross" is the
+pessimistic one: it buys at the instant-buy benchmark and sells at the instant-sell
+benchmark, so every round trip pays the full spread. All of them pay the sale tax
+of the day (1%, 2% from 29 May 2025).
 
 No-lookahead: the signal for day t is computed from bars strictly before t, and
 execution uses day t's own prices. The truncation-equivalence test in the test
@@ -51,8 +53,8 @@ class SwingParams:
     # a named choice rather than a hidden assumption:
     #   "cross"   market orders both ways — buy the ask, sell the bid. Pays the
     #             full spread twice. No directional signal survives it.
-    #   "mid"     both legs at the midpoint. Isolates the signal's directional
-    #             alpha from execution cost; not achievable in practice, but it
+    #   "mid"     both legs at the midpoint, less the sale tax. Leaves out the
+    #             spread, so it shows the signal's direction; not achievable in practice, but it
     #             is the number that says whether the signal predicts anything.
     #   "patient" limit orders both ways — buy the instant-sell benchmark, sell
     #             the instant-buy benchmark. Earns the spread on top of the

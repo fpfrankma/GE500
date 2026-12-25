@@ -5,7 +5,8 @@ import { query } from "@/lib/db";
  * needs no client JavaScript and sets no cookie.
  *
  * Privacy: the ONLY thing recorded is (date, normalised route, +1). No IP
- * address, user agent, referrer, session or identifier is read or stored, so
+ * address, user agent, referrer, session or identifier is read or stored, only
+ * whether the browser says the request comes from this site's own page, so
  * visitors cannot be distinguished from one another or followed between pages.
  */
 export const dynamic = "force-dynamic";
@@ -32,7 +33,9 @@ const PIXEL = Buffer.from(
 
 export async function GET(request: Request) {
   const route = new URL(request.url).searchParams.get("r") ?? "";
-  if (ALLOWED.has(route)) {
+  // Only a page of this site embeds the image; a browser says so by itself.
+  const own = request.headers.get("sec-fetch-site") === "same-origin";
+  if (own && ALLOWED.has(route)) {
     try {
       await query(
         `INSERT INTO page_views (date, route, views)

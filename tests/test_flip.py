@@ -200,21 +200,24 @@ def test_trades_when_the_spread_clears_the_tax():
 
 def test_buy_limit_is_never_exceeded_in_any_window():
     limit, window = 100.0, 48
-    bars = _bars(np.full(300, 11_000.0), np.full(300, 10_000.0),
-                 hv=np.full(300, 1e9), lv=np.full(300, 1e9))
     a = FillAssumptions(participation=1.0, limit_window_bars=window)
-    res = backtest_item(bars, 1, "x", limit, a)
-    windows = len(bars) / window
-    assert res.units_bought <= limit * windows + limit   # at most one partial window over
+    for windows in (1, 2, 5):                       # a window even a few bars short would fit in one more limit
+        n = windows * window
+        bars = _bars(np.full(n, 11_000.0), np.full(n, 10_000.0), hv=np.full(n, 1e9), lv=np.full(n, 1e9))
+        assert backtest_item(bars, 1, "x", limit, a).units_bought == limit * windows
 
 
 def test_leftover_inventory_is_marked_not_ignored():
-    """Price collapses and never recovers: the loss must appear, not hide."""
-    hi = np.concatenate([np.full(30, 11_000.0), np.full(30, 1_000.0)])
-    lo = np.concatenate([np.full(30, 10_000.0), np.full(30, 900.0)])
-    res = backtest_item(_bars(hi, lo), 1, "x", 10_000,
+    """Price collapses while nobody buys any more: the loss must appear, not hide."""
+    n = 60
+    hi = np.concatenate([np.full(n // 2, 11_000.0), np.full(n // 2, 1_000.0)])
+    lo = np.concatenate([np.full(n // 2, 10_000.0), np.full(n // 2, 900.0)])
+    hv = np.concatenate([np.full(n // 2, 100.0), np.zeros(n // 2)])
+    res = backtest_item(_bars(hi, lo, hv=hv, lv=np.full(n, 1000.0)), 1, "x", 10_000,
                         FillAssumptions(participation=0.5, max_hold_bars=10_000))
-    assert res.total_gp < res.realised_gp or res.unrealised_gp <= 0
+    assert res.end_units > 0
+    assert res.unrealised_gp == pytest.approx(res.end_units * (900 - ge_tax(900)) - res.end_inventory_cost)
+    assert res.unrealised_gp < 0 and res.total_gp == pytest.approx(res.realised_gp + res.unrealised_gp)
 
 
 def test_exit_flow_gate_blocks_items_you_could_not_sell():

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ItemTable, Panel, Stat } from "@/components/Panels";
 import { fmtPct, sectorSlug } from "@/lib/format";
-import { getAllSectors, getLatestBreadth, getScreen } from "@/lib/queries";
+import { getAllSectors, getLatestBreadth, getScreen, unusualVolumeNote } from "@/lib/queries";
 import { Beacon } from "@/components/Beacon";
 
 export const revalidate = 300;
@@ -24,7 +24,7 @@ export default async function MarketsPage({
   const sector = sectors.find((s) => sectorSlug(s) === sectorParam);
   const opts = sector ? { sector } : {};
 
-  const [gainers, losers, activeValue, activeVolume, volatile, highs, lows, unusual, latest] =
+  const [gainers, losers, activeValue, activeVolume, volatile, highs, lows, unusual, latest, unusualNote] =
     await Promise.all([
       getScreen("gainers", 15, opts),
       getScreen("losers", 15, opts),
@@ -35,6 +35,7 @@ export default async function MarketsPage({
       getScreen("new_lows", 15, opts),
       getScreen("unusual", 15, opts),
       getLatestBreadth(sector ?? "MARKET"),
+      unusualVolumeNote(),
     ]);
 
   return (
@@ -117,7 +118,7 @@ export default async function MarketsPage({
           <ItemTable
             items={unusual}
             columns={["ratio", "volume", "change"]}
-            emptyMessage="No constituent traded at three times its normal volume today."
+            emptyMessage={unusualNote}
           />
         </Panel>
         <Panel title="New 30-day highs" flush>

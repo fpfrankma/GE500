@@ -13,6 +13,7 @@ import {
   getMacroSeries,
   getReport,
   getScreen,
+  unusualVolumeNote,
   getSectorBoard,
 } from "@/lib/queries";
 import { Beacon } from "@/components/Beacon";
@@ -22,7 +23,7 @@ import { Beacon } from "@/components/Beacon";
 export const revalidate = 300;
 
 export default async function HomePage() {
-  const [ge, ew, series, observedStart, sectors, breadth, report, gainers, losers, active, unusual, activity] =
+  const [ge, ew, series, observedStart, sectors, breadth, report, gainers, losers, active, unusual, activity, unusualNote] =
     await Promise.all([
       getIndexHeader("GE500"),
       getIndexHeader("GE500EW"),
@@ -36,6 +37,7 @@ export default async function HomePage() {
       getScreen("active_value", 6),
       getScreen("unusual", 6),
       getMacroSeries("ACTIVITY_GP_7D"),
+      unusualVolumeNote(),
     ]);
 
   if (!ge) {
@@ -258,7 +260,7 @@ export default async function HomePage() {
             items={unusual}
             columns={["ratio", "change"]}
             showSector={false}
-            emptyMessage="No constituent traded 3x its normal volume today."
+            emptyMessage={unusualNote}
           />
         </Panel>
       </div>

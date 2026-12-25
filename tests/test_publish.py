@@ -172,6 +172,18 @@ class TestReportComposition:
         assert "disagreed" in text
         assert "61%" in text
 
+    @pytest.mark.parametrize("ret,up,down,said", [
+        (-0.03, 0.46, 0.38, "Breadth disagreed with the headline"),     # fewer than half rose, yet more rose than fell
+        (-0.03, 0.30, 0.60, "Breadth confirmed the move"),
+        (0.03, 0.30, 0.60, "Breadth disagreed with the headline"),
+        (0.001, 0.30, 0.60, "Breadth: "), (-0.03, 0.44, 0.46, "Breadth: ")])   # nothing to confirm; no majority
+    def test_breadth_counts_the_items_that_fell(self, ret, up, down, said):
+        f = self.facts(ret, up)
+        f["breadth"]["pct_down"] = down
+        _, _, paras = compose(f)
+        (line,) = [p for p in paras if p.startswith("Breadth")]
+        assert line.startswith(said) and f"{down * 100:.0f}% declined" in line
+
     def test_breadth_agreement_is_stated_as_confirmation(self):
         _h, _s, paras = compose(self.facts(0.014, 0.72))
         assert "confirmed" in " ".join(paras)

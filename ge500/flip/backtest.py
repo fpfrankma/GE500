@@ -350,14 +350,14 @@ def run_items(bars: pd.DataFrame, assumptions: FillAssumptions,
     return pd.DataFrame(rows)
 
 
-def current_panel_only(df: pd.DataFrame) -> pd.DataFrame:
+def current_panel_only(df: pd.DataFrame, length: pd.Timedelta = pd.Timedelta(minutes=5)) -> pd.DataFrame:
     """Fill capacity is a share of observed volume, and observed volume changed
     meaning at the 2026-09-30 source switch (ge500/source_panels.py). A window
     that spans it would pick on one population of trades and score on another,
     so keep only bars from the newest panel present."""
     if df.empty:
         return df
-    panels = interval_panels(df["interval_start"], pd.Timedelta(minutes=5))
+    panels = interval_panels(df["interval_start"], length)
     present = [p for p in dict.fromkeys(panels[np.argsort(df["interval_start"].to_numpy())])
                if p != TRANSITION]
     if not present:
@@ -365,7 +365,7 @@ def current_panel_only(df: pd.DataFrame) -> pd.DataFrame:
     newest = present[-1]
     keep = panels == newest
     if not keep.all():
-        log.warning("5m window spans a source-panel change: using only the %d of %d bars "
+        log.warning("window spans a source-panel change: using only the %d of %d bars "
                     "from the %r panel", int(keep.sum()), len(df), newest)
     return df[keep]
 
