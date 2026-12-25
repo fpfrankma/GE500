@@ -208,8 +208,8 @@ def bond_beats(d: ResearchData, story: Story, checks: dict[str, DD.Check]) -> li
                  f"other window. The Bond falls most Decembers. And it had risen "
                  f"{_fmt(tax['move_30d_before'], 'pct_abs', 0)} in the month right before the tax, so part of that drop was "
                  f"just giving back a spike. So: the tax month looks extreme against all "
-                 f"windows, at the {tax['percentile_all_windows']:.0f}th percentile. Against "
-                 f"December windows only, it is the {tax['percentile_dec_jan_only']:.0f}th. "
+                 f"windows, at the {_ord(max(1, round(tax['percentile_all_windows'])))} percentile. Against "
+                 f"December windows only, it is the {_ord(max(1, round(tax['percentile_dec_jan_only'])))}. "
                  f"That is not an outlier. That is a Tuesday in December. I cannot tell you "
                  f"the tax moved the Bond, and neither can anyone else with this data."),
              screen="Bar chart of Dec-9→Jan-8 return by year; 2020 bar flashes red, taller than 2021.",

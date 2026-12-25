@@ -17,6 +17,7 @@ from ge500.research.data import ResearchData
 from ge500.research.finders_deep import STYLES
 from ge500.research.model import Story
 from ge500.research.packet import _numbered
+from ge500.research.production import _ord
 
 log = logging.getLogger(__name__)
 plt = C.plt
@@ -303,7 +304,7 @@ def bond_brief(d: ResearchData, story: Story, numbers: pd.DataFrame,
                          for c in r["confounders_within_10d"]) or "none within 10 days"
         return (f"| {label} ({r['date']}) | {r['return_7d'] * 100:+.2f}% | "
                 f"{r['return_30d'] * 100:+.2f}% | {r['z_30d']:+.2f} / "
-                f"{r['percentile_30d']:.0f}th | {conf} |")
+                f"{_ord(max(1, round(r['percentile_30d'])))} | {conf} |")
 
     chart_block = "\n".join(
         f"### `{r.filename}` — {r.title}\n\n- **Shows:** {r.shows}\n"

@@ -185,6 +185,7 @@ def test_a_script_is_written_when_its_facts_hold(slug, calendar, monkeypatch, tm
     text = (out / "shooting_script.md").read_text(encoding="utf-8")
     assert "VOICE-OVER" in text and not re.search(r"\bnan\b|n/a", text)
     assert "number in this video is on the site" not in text
+    assert not re.search(r"\b(?:\d*[^1])?[123]th\b|\b0th\b", text)            # "1th percentile"
     known = pd.read_csv(out / "figures.csv")
     for source in {"story"} | {w.split(",")[0] for w in text.split("source ")[1:]}:
         assert source.split(":")[0] in set(known["source"])
