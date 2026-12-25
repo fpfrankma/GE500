@@ -149,3 +149,18 @@ def test_bond_and_notes_excluded():
 def test_ordinary_items_are_not_excluded():
     for name in ["Abyssal whip", "Shark", "Blood rune", "Yew logs"]:
         assert exclusion_for(name) is None
+
+
+@pytest.mark.parametrize("name, sector, sub", [
+    ("Amulet of glory(6)", "Equipment Accessories", "Jewellery"),
+    ("Ring of wealth (5)", "Equipment Accessories", "Jewellery"),
+    ("Prayer potion(4)", "Food & Potions", "Potions"),
+    ("Armadyl godsword", "Melee Equipment", "Melee weapons"),
+    ("Armadyl chestplate", "Ranged Equipment", "Ranged armour"),
+    ("Bow string", "Skilling Supplies", "Fletching intermediates"),
+    ("Green d'hide vambraces", "Equipment Accessories", "Hands & feet"),
+    ("Bolt of cloth", "Construction Materials", "House materials"),
+    ("Runite bolts", "Runes, Ammunition & Charges", "Ammunition"),
+])
+def test_names_that_look_like_something_else(name, sector, sub):
+    assert classify_name(name)[:2] == (sector, sub)

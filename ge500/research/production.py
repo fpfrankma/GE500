@@ -21,6 +21,7 @@ import pandas as pd
 
 from ge500.config import PROJECT_ROOT
 from ge500.research import due_diligence as DD
+from ge500.research import metrics as M
 from ge500.research.data import ResearchData
 from ge500.research.model import Story
 
@@ -81,6 +82,8 @@ def bond_beats(d: ResearchData, story: Story, checks: dict[str, DD.Check]) -> li
     worst = sorted(defl.items(), key=lambda kv: kv[1])[0]
     best = sorted(defl.items(), key=lambda kv: -kv[1])[0]
     mech = e["mechanics_verified"]
+    ge = d.series("GE500")
+    nominal = M.pct_change(ge[ge.index >= b.index[0]])
 
     return [
         Beat("0:00", "Cold open", seconds=35,
@@ -188,8 +191,9 @@ def bond_beats(d: ResearchData, story: Story, checks: dict[str, DD.Check]) -> li
 
         Beat("6:55", "The payoff: priced in Bonds", seconds=90,
              vo=(f"Now the part that actually matters. Stop measuring the game in gold and "
-                 f"start measuring it in Bonds. Here is my broad index in gold — down "
-                 f"{_fmt(abs(story.evidence.get('total_return', 0)), 'pct_abs')} — and here "
+                 f"start measuring it in Bonds. Here is my broad index in gold — "
+                 f"{'down' if nominal < 0 else 'up'} "
+                 f"{_fmt(abs(nominal), 'pct_abs')} — and here "
                  f"it is priced in Bonds. Every single published index I track lost ground "
                  f"against the Bond. GE500 is {_fmt(defl.get('GE500'))}. Melee equipment is "
                  f"{_fmt(defl.get('Melee Equipment'))}. And the best performer in the entire "
@@ -358,21 +362,24 @@ def combat_beats(d: ResearchData, story: Story, checks: dict[str, DD.Check]) -> 
              lower_third="Run-up +21% then +14% · fall −13.8% · recovery +5.9%",
              transition="Cut"),
 
-        Beat("7:25", "Does it generalise?", seconds=70,
-             vo=(f"So does every boss release do this? I tested it. Across the update "
-                 f"categories I have dates for, boss releases average "
-                 f"{_fmt(boss['mean_abnormal'], 'pct', 2)} abnormal over seven days, and all "
-                 f"of them are negative, while everything else averages "
-                 f"{_fmt(boss['mean_non_boss'], 'pct', 2)}. That sounds conclusive. It is not. "
-                 f"I only have {boss['n_independent']} genuinely independent boss releases — "
-                 f"the rest are follow-up patches inside the same window — and if you drop "
-                 f"Nex the average falls to {_fmt(boss['mean_excluding_nex'], 'pct', 2)}. "
-                 f"The direction is consistent every time. The sample is two. I would bet on "
-                 f"the pattern; I would not publish it as a law."),
-             screen="shocks_category.png with sample sizes visible on each bar.",
-             capture="charts/shocks_category.png",
-             lower_third=f"Boss releases: {_fmt(boss['mean_abnormal'],'pct',2)} abnormal · n={boss['n_independent']} independent",
-             transition="Cut"),
+        # nothing to say about bosses without a calendar that has some
+        *([
+            Beat("7:25", "Does it generalise?", seconds=70,
+                 vo=(f"So does every boss release do this? I tested it. Across the update "
+                     f"categories I have dates for, boss releases average "
+                     f"{_fmt(boss['mean_abnormal'], 'pct', 2)} abnormal over seven days, and all "
+                     f"of them are negative, while everything else averages "
+                     f"{_fmt(boss['mean_non_boss'], 'pct', 2)}. That sounds conclusive. It is not. "
+                     f"I only have {boss['n_independent']} genuinely independent boss releases — "
+                     f"the rest are follow-up patches inside the same window — and if you drop "
+                     f"Nex the average falls to {_fmt(boss['mean_excluding_nex'], 'pct', 2)}. "
+                     f"The direction is consistent every time. The sample is two. I would bet on "
+                     f"the pattern; I would not publish it as a law."),
+                 screen="shocks_category.png with sample sizes visible on each bar.",
+                 capture="charts/shocks_category.png",
+                 lower_third=f"Boss releases: {_fmt(boss['mean_abnormal'],'pct',2)} abnormal · n={boss['n_independent']} independent",
+                 transition="Cut"),
+        ] if "mean_abnormal" in boss else []),
 
         Beat("8:35", "What this does NOT prove", seconds=60,
              vo=("Last thing, and it is the most important. None of this proves melee is a "
@@ -462,19 +469,22 @@ def shocks_beats(d: ResearchData, story: Story, checks: dict[str, DD.Check]) -> 
              lower_third=f"{breadth['share_down'] * 100:.0f}% of constituents down · median {_fmt(breadth['median'],'pct',1)}",
              transition="Cut"),
 
-        Beat("6:55", "The general rule, tested", seconds=75,
-             vo=(f"Then the obvious question: does every boss do this? Boss releases average "
-                 f"{_fmt(boss['mean_abnormal'], 'pct', 2)} abnormal over the following week "
-                 f"and every one in my calendar is negative, against "
-                 f"{_fmt(boss['mean_non_boss'], 'pct', 2)} for all other update types. But my "
-                 f"honest count of independent boss releases is "
-                 f"{boss['n_independent']}, and without Nex the average is "
-                 f"{_fmt(boss['mean_excluding_nex'], 'pct', 2)}. So: consistent direction, "
-                 f"tiny sample. Treat it as a working hypothesis, not a rule."),
-             screen="shocks_category.png.",
-             capture="charts/shocks_category.png",
-             lower_third=f"n={boss['n_independent']} independent releases — treat with caution",
-             transition="Cut"),
+        # nothing to say about bosses without a calendar that has some
+        *([
+            Beat("6:55", "The general rule, tested", seconds=75,
+                 vo=(f"Then the obvious question: does every boss do this? Boss releases average "
+                     f"{_fmt(boss['mean_abnormal'], 'pct', 2)} abnormal over the following week "
+                     f"and every one in my calendar is negative, against "
+                     f"{_fmt(boss['mean_non_boss'], 'pct', 2)} for all other update types. But my "
+                     f"honest count of independent boss releases is "
+                     f"{boss['n_independent']}, and without Nex the average is "
+                     f"{_fmt(boss['mean_excluding_nex'], 'pct', 2)}. So: consistent direction, "
+                     f"tiny sample. Treat it as a working hypothesis, not a rule."),
+                 screen="shocks_category.png.",
+                 capture="charts/shocks_category.png",
+                 lower_third=f"n={boss['n_independent']} independent releases — treat with caution",
+                 transition="Cut"),
+        ] if "mean_abnormal" in boss else []),
 
         Beat("8:10", "The weeks with no update", seconds=60,
              vo=("Now the part I find most interesting. Some of the biggest weeks have no "

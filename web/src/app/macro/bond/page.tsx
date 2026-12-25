@@ -4,7 +4,7 @@ import { LineChart } from "@/components/Chart";
 import { ProvenanceLegend } from "@/components/Badges";
 import { Panel, Stat } from "@/components/Panels";
 import { fmtGpExact, fmtPct, toneOf } from "@/lib/format";
-import { getMacroSeries } from "@/lib/queries";
+import { getMacroChange, getMacroSeries } from "@/lib/queries";
 import { Beacon } from "@/components/Beacon";
 
 export const revalidate = 300;
@@ -16,17 +16,6 @@ export const metadata: Metadata = {
   alternates: { canonical: "/macro/bond" },
 };
 
-function changeOver(points: { date: string; value: number }[], days: number) {
-  if (points.length < 2) return null;
-  const last = points[points.length - 1];
-  const targetTime = new Date(`${last.date}T00:00:00Z`).getTime() - days * 86400000;
-  let prior = points[0];
-  for (const p of points) {
-    if (new Date(`${p.date}T00:00:00Z`).getTime() <= targetTime) prior = p;
-    else break;
-  }
-  return prior.value > 0 ? last.value / prior.value - 1 : null;
-}
 
 export default async function BondPage() {
   const bond = await getMacroSeries("BOND_GP");
@@ -48,8 +37,10 @@ export default async function BondPage() {
     value: (first.value / p.value) * 100,
   }));
 
-  const d30 = changeOver(bond, 30);
-  const d365 = changeOver(bond, 365);
+  const [d30, d365] = await Promise.all([
+    getMacroChange("BOND_GP", 30),
+    getMacroChange("BOND_GP", 365),
+  ]);
   const all = first.value > 0 ? latest.value / first.value - 1 : null;
 
   return (
@@ -69,7 +60,7 @@ export default async function BondPage() {
       <div className="section panel">
         <div className="hero-quote">
           <div>
-            <div className="hero-name">OLD SCHOOL BOND · GP</div>
+            <div className="hero-name">OLD SCHOOL BOND · GP · {latest.date}</div>
             <div className="hero-value">{fmtGpExact(latest.value)}</div>
           </div>
           <div className="hero-returns">
@@ -115,11 +106,11 @@ export default async function BondPage() {
           </div>
           <div className="stat-grid">
             <Stat
-              label="Purchasing power now"
+              label={`Purchasing power on ${latest.date}`}
               value={power[power.length - 1].value.toFixed(1)}
               sub={`vs 100 at ${first.date}`}
             />
-            <Stat label="Bond price now" value={`${fmtGpExact(latest.value)} gp`} />
+            <Stat label={`Bond price on ${latest.date}`} value={`${fmtGpExact(latest.value)} gp`} />
           </div>
         </Panel>
 

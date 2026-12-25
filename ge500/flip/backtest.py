@@ -3,9 +3,16 @@
 Strategy under test (deliberately simple, so the result measures the MARKET and
 not a clever overlay):
 
-    At the open of bar t, quote a buy at the previous bar's instant-sell
-    benchmark and a sell at the previous bar's instant-buy benchmark. Fill per
-    the documented model. Hold inventory until the sell leg fills. Repeat.
+    At the open of bar t, quote a buy at the last instant-sell benchmark seen
+    and a sell at the last instant-buy benchmark seen, in whole gp as the
+    Exchange demands: the buy rounded up, the sell rounded down. A benchmark
+    older than an offer's life (an hour by default) no longer opens a flip.
+    Fill per the documented model. Hold inventory until the sell leg fills.
+    Repeat.
+
+Bars are clock time. An interval in which the item did not trade is a bar with
+no volume, not a bar that never happened (see on_the_clock): otherwise a quiet
+item's profit is divided by the few minutes in which it moved.
 
 No-lookahead guarantee: every quote for bar t is derived only from bars
 strictly before t. This is enforced by shifting the quote series by one bar and
@@ -28,7 +35,7 @@ import numpy as np
 import pandas as pd
 
 from ge500.flip.fills import FillAssumptions, buy_fill_quantity, sell_fill_quantity
-from ge500.flip.tax import ge_tax
+from ge500.flip.tax import EXEMPT_NAMES, NOT_RESELLABLE, ge_tax
 from ge500.source_panels import TRANSITION, interval_panels
 
 log = logging.getLogger(__name__)
@@ -127,12 +134,15 @@ def backtest_item(bars: pd.DataFrame, item_id: int, name: str, buy_limit: float,
     if n < 3:
         return res
 
-    # Quotes for bar t come from bar t-1. Shifting here is what makes the
+    # Quotes for bar t come from bars before t. Shifting here is what makes the
     # simulation causal; nothing below may read hi[t]/lo[t] for a decision.
-    quote_buy = np.roll(lo, 1)
-    quote_sell = np.roll(hi, 1)
-    quote_buy[0] = np.nan
-    quote_sell[0] = np.nan
+    life = max(int(assumptions.offer_life_bars), 1)
+    seen_lo = pd.Series(lo).ffill(limit=life).shift(1).to_numpy()
+    quote_buy = np.ceil(seen_lo)
+    quote_sell = np.floor(pd.Series(hi).ffill(limit=life).shift(1).to_numpy())
+    # What a finished buy is offered at, however long ago that side last traded.
+    any_ask = np.floor(pd.Series(hi).ffill().shift(1).to_numpy())
+    dump_at = np.floor(seen_lo)
 
     # Trailing share of bars that had instant-buy flow, i.e. the flow our sell
     # leg needs. Computed with a cumulative sum over bars strictly before t, so
@@ -207,10 +217,9 @@ def backtest_item(bars: pd.DataFrame, item_id: int, name: str, buy_limit: float,
             expired = (t - offer_placed) >= assumptions.offer_life_bars
             if offer_target <= 0 or expired or room <= 0:
                 # Cancel whatever is unfilled and flip the slot to the sell side.
-                if units > 0 and quotes_ok:
-                    state, offer_price, offer_target, offer_placed = "SELLING", ask, units, t
-                elif units > 0:
-                    state, offer_target, offer_placed = "SELLING", units, t
+                if units > 0:
+                    # Opening needed a benchmark for this side, so there is one.
+                    state, offer_price, offer_target, offer_placed = "SELLING", any_ask[t], units, t
                 else:
                     state = "IDLE"
 
@@ -244,8 +253,8 @@ def backtest_item(bars: pd.DataFrame, item_id: int, name: str, buy_limit: float,
                 # Time stop: dump the remainder at the visible instant-sell
                 # benchmark. Booking the loss frees the slot; an unsold position
                 # is not a flat position, it is a loss you declined to book.
-                tax = float(ge_tax(bid, exempt)) * units
-                pnl = units * bid - tax - cost_basis
+                tax = float(ge_tax(dump_at[t], exempt)) * units
+                pnl = units * dump_at[t] - tax - cost_basis
                 res.realised_gp += pnl
                 res.tax_paid += tax
                 res.units_sold += units
@@ -269,7 +278,7 @@ def backtest_item(bars: pd.DataFrame, item_id: int, name: str, buy_limit: float,
     # Mark leftover stock to the last instant-sell benchmark, net of tax. Ignoring
     # it would flatter every result by hiding positions that never closed.
     if units > 0:
-        last_bid = float(lo[np.isfinite(lo)][-1]) if np.isfinite(lo).any() else 0.0
+        last_bid = float(np.floor(lo[np.isfinite(lo)][-1])) if np.isfinite(lo).any() else 0.0
         liquidation = units * (last_bid - float(ge_tax(last_bid, exempt)))
         res.unrealised_gp = liquidation - cost_basis
     return res
@@ -290,7 +299,42 @@ def load_bars(conn, hours: int = 168, min_bars: int = 200) -> pd.DataFrame:
         df[col] = pd.to_numeric(df[col], errors="coerce")
     df = current_panel_only(df)
     counts = df.groupby("item_id")["interval_start"].transform("size")
-    return df[(counts >= min_bars) & df["buy_limit"].notna() & (df["buy_limit"] > 0)]
+    return df[(counts >= min_bars) & df["buy_limit"].notna() & (df["buy_limit"] > 0)
+              & ~df["name"].isin(NOT_RESELLABLE)]
+
+
+def on_the_clock(bars: pd.DataFrame, first=None, last=None) -> pd.DataFrame:
+    """One item's bars with a row for every five minutes from `first` to `last`.
+
+    The feed has no row for an interval in which an item did not trade. Those
+    become bars without prices and without volume.
+    """
+    at = pd.to_datetime(bars["interval_start"], utc=True)
+    grid = pd.date_range(at.min() if first is None else first,
+                         at.max() if last is None else last, freq="5min", name="interval_start")
+    out = bars.assign(interval_start=at).set_index("interval_start")[["hi", "lo", "hv", "lv"]]
+    out = out.reindex(grid)
+    out[["hv", "lv"]] = out[["hv", "lv"]].fillna(0.0)
+    return out.reset_index()
+
+
+def run_items(bars: pd.DataFrame, assumptions: FillAssumptions,
+              capital: float = float("inf")) -> pd.DataFrame:
+    """Backtest every item in `bars` over the same stretch of clock time."""
+    if bars.empty:
+        return pd.DataFrame()
+    at = pd.to_datetime(bars["interval_start"], utc=True)
+    first, last = at.min(), at.max()
+    rows = []
+    for item_id, group in bars.groupby("item_id", sort=False):
+        name = str(group["name"].iloc[0])
+        res = backtest_item(
+            on_the_clock(group, first, last), int(item_id), name,
+            float(group["buy_limit"].iloc[0]), assumptions,
+            exempt=name in EXEMPT_NAMES, capital=capital)
+        if res.round_trips or res.units_bought:
+            rows.append(res.as_row())
+    return pd.DataFrame(rows)
 
 
 def current_panel_only(df: pd.DataFrame) -> pd.DataFrame:
@@ -317,8 +361,6 @@ def run(conn, hours: int = 168, assumptions: FillAssumptions | None = None,
         capital_per_item: float = float("inf"),
         item_ids: list[int] | None = None) -> pd.DataFrame:
     """Backtest every eligible item. Returns one row per item."""
-    from ge500.flip.tax import EXEMPT_NAMES
-
     assumptions = assumptions or FillAssumptions()
     bars = load_bars(conn, hours=hours)
     if item_ids:
@@ -331,15 +373,7 @@ def run(conn, hours: int = 168, assumptions: FillAssumptions | None = None,
              bars["item_id"].nunique(),
              int(bars.groupby("item_id").size().median()), assumptions.describe())
 
-    rows = []
-    for item_id, group in bars.groupby("item_id", sort=False):
-        name = str(group["name"].iloc[0])
-        res = backtest_item(
-            group, int(item_id), name, float(group["buy_limit"].iloc[0]),
-            assumptions, exempt=name in EXEMPT_NAMES, capital=capital_per_item)
-        if res.round_trips or res.units_bought:
-            rows.append(res.as_row())
-    out = pd.DataFrame(rows)
+    out = run_items(bars, assumptions, capital_per_item)
     if out.empty:
         return out
     return out.sort_values("gp_per_hour", ascending=False).reset_index(drop=True)

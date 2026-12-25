@@ -122,3 +122,21 @@ def test_source_panel_does_not_alarm_on_the_registered_switch(db_conn):
     now = seed_daily(db_conn, date(2026, 9, 1), [1000] * 29 + [1500] + [2000] * 3)
     check = by_name(run_checks(db_conn, now=now))["source_panel"]
     assert check.ok and "baseline still building" in check.detail
+
+
+def test_a_backfilled_item_does_not_hide_an_uncollected_interval(db_conn):
+    """A per-item backfill puts one item into hours nobody collected."""
+    from ge500.jobs import _missing_intervals
+    hours = [BASE + HOUR * i for i in range(3)]
+    seed(db_conn, hours[:1], provenance="source_historical")
+    with db_conn.cursor() as cur:
+        cur.execute(
+            """INSERT INTO price_observations_hourly
+               (item_id, interval_start, avg_high_price, avg_low_price,
+                high_price_volume, low_price_volume, provenance)
+               VALUES (2, %s, 100, 99, 10, 10, 'observed')""", (hours[1],))
+        # an hour whose rows were all there already still counts as collected
+        cur.execute("""INSERT INTO pipeline_runs (job_name, target_interval, status)
+                       VALUES ('ingest_hourly', %s, 'success')""", (hours[2],))
+    db_conn.commit()
+    assert _missing_intervals(db_conn, "price_observations_hourly", hours) == [hours[0]]

@@ -120,6 +120,9 @@ def study_many(series: pd.Series, events: pd.DataFrame, benchmark: pd.Series | N
             row["category"] = r.category
             row["verified"] = bool(r.verified)
             rows.append(row)
+    if not rows:          # no calendar, or nothing in it that the series covers
+        return pd.DataFrame(columns=["event", "date", "category", "verified",
+                                     "return_7d", "abnormal_7d"])
     return pd.DataFrame(rows)
 
 

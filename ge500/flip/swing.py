@@ -11,7 +11,7 @@ profile, and this module tests it over 5.5 years of daily history.
 
 Execution is modelled pessimistically by default: `cross_spread=True` buys at the
 instant-buy benchmark and sells at the instant-sell benchmark, so every round
-trip pays the full spread in both directions plus the 1% sale tax. A patient
+trip pays the full spread in both directions plus the sale tax of the day (1%, 2% from 29 May 2025). A patient
 trader does better than that; nothing here assumes they will.
 
 No-lookahead: the signal for day t is computed from bars strictly before t, and
@@ -27,7 +27,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from ge500.flip.tax import EXEMPT_NAMES, ge_tax
+from ge500.flip.tax import EXEMPT_NAMES, NOT_RESELLABLE, ge_tax
 from ge500.source_panels import JAGEX, day_panels
 
 log = logging.getLogger(__name__)
@@ -103,7 +103,8 @@ def load_daily(conn, start: str = "2025-01-01", min_days: int = 250) -> pd.DataF
     df["d"] = pd.to_datetime(df["d"], errors="coerce")
     df = df[df["d"].notna()]
     df = df[(df["hi"] > 0) & (df["lo"] > 0) & (df["hi"] < 2_147_000_000)
-            & df["buy_limit"].notna() & (df["buy_limit"] > 0)]
+            & df["buy_limit"].notna() & (df["buy_limit"] > 0)
+            & ~df["name"].isin(NOT_RESELLABLE)]
     counts = df.groupby("item_id")["d"].transform("size")
     df = df[counts >= min_days].reset_index(drop=True)
     days = pd.DatetimeIndex(df["d"].drop_duplicates())
@@ -142,6 +143,12 @@ def build_signals(df: pd.DataFrame, p: SwingParams) -> pd.DataFrame:
     spread_pct = (df["hi"] - df["lo"]) / df["lo"]
     df["typ_spread"] = spread_pct.groupby(df["item_id"]).shift(1).groupby(df["item_id"]).transform(
         lambda s: s.rolling(p.lookback, min_periods=5).median())
+    # The same after tax, for the "spread" signal. Shifted as well: ranking on
+    # today's range would buy exactly the items whose range blew out today.
+    exempt = df["exempt"] if "exempt" in df else df["name"].isin(EXEMPT_NAMES) if "name" in df else False
+    edge = (df["hi"] - df["lo"] - ge_tax(df["hi"], exempt, when=df["d"])) / df["lo"]
+    df["edge"] = edge.groupby(df["item_id"]).shift(1).groupby(df["item_id"]).transform(
+        lambda s: s.rolling(p.lookback, min_periods=5).median())
     return df
 
 
@@ -177,9 +184,7 @@ def _entry_rank(day: pd.DataFrame, p: SwingParams) -> pd.DataFrame:
         return cand.sort_values("ret_lb", ascending=False)
     if p.signal == "spread":
         # Daily-horizon market making: rank by trailing spread net of tax.
-        cand = day[ok].copy()
-        cand["edge"] = (cand["hi"] - cand["lo"] - ge_tax(cand["hi"], cand["exempt"])) / cand["lo"]
-        cand = cand[cand["edge"] > 0]
+        cand = day[ok & (day["edge"] > 0)]
         return cand.sort_values("edge", ascending=False)
     raise ValueError(f"unknown signal {p.signal!r}")
 
@@ -224,7 +229,7 @@ def run(df: pd.DataFrame, capital: float, p: SwingParams) -> dict:
             qty = min(qty, pos["units"])
             if qty <= 0:
                 continue
-            tax = float(ge_tax(px, bool(bar.exempt))) * qty
+            tax = float(ge_tax(px, bool(bar.exempt), when=d)) * qty
             proceeds = qty * px - tax
             cost = qty * pos["entry_px"]
             cash += proceeds
@@ -272,7 +277,7 @@ def run(df: pd.DataFrame, capital: float, p: SwingParams) -> dict:
         for iid, pos in positions.items():
             bar = by_id.get(iid)
             px = float(bar.lo) if bar is not None else pos["entry_px"]
-            held_value += pos["units"] * (px - float(ge_tax(px, False)))
+            held_value += pos["units"] * (px - float(ge_tax(px, pos["name"] in EXEMPT_NAMES, when=d)))
         rows.append({"d": d, "cash": cash, "held_value": held_value,
                      "equity": cash + held_value, "positions": len(positions)})
 

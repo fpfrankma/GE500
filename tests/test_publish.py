@@ -203,3 +203,19 @@ class TestReportComposition:
         }
         found = re.findall(r"[+-]?\d+\.?\d*%", " ".join(paras))
         assert set(found) <= allowed, f"unexplained figures: {set(found) - allowed}"
+
+
+def test_days_without_a_trade_count_in_the_median():
+    from ge500.publish.store import per_day_median
+    rows = pd.DataFrame({"item_id": [1, 1, 2, 2, 2], "traded_value": [900.0, 900, 5, 7, 6]})
+    med = per_day_median(rows, "traded_value", 3)
+    assert med[1] == 900 and med[2] == 6         # traded on two days of three, and on all
+    assert per_day_median(rows, "traded_value", 30)[1] == 0   # two days in thirty is not liquid
+
+
+def test_history_stops_where_the_wiki_run_takes_over():
+    from ge500.publish.series import until
+    days = pd.date_range("2026-01-01", periods=10)
+    m = pd.DataFrame({1: range(10)}, index=days)
+    a, b = until(days[4], m, m * 2)
+    assert a.index[-1] == b.index[-1] == days[4] and len(a) == 5

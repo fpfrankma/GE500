@@ -177,6 +177,15 @@ class PublishedIndex:
         self.forced_tier: str | None = None
 
 
+def until(junction: pd.Timestamp, *matrices: pd.DataFrame) -> list[pd.DataFrame]:
+    """History is used up to the day the wiki run takes over, so it ends there.
+
+    Simulating it further breaks as soon as a few items have newer history than
+    the rest: a rebalance after the junction then finds almost nothing eligible.
+    """
+    return [m.loc[m.index <= junction] for m in matrices]
+
+
 def build_headline(ds: Datasets) -> list[PublishedIndex]:
     cfg = recommended_config("GE500")
     ew_cfg = replace(cfg, name="GE500EW", weighting="equal", cap=None)
@@ -191,10 +200,11 @@ def build_headline(ds: Datasets) -> list[PublishedIndex]:
          "typical constituent rather than where trading value is concentrated."),
     ]:
         idx = PublishedIndex(code, name, "headline", desc, config)
-        hist = simulate(config, ds.wg_price, ds.wg_tv, unit_volume=ds.wg_units,
-                        first_obs=ds.wg_first, start=ds.wg_start)
         recent = simulate(config, ds.wiki_price, ds.wiki_tv, unit_volume=ds.wiki_units,
                           first_obs=ds.wiki_first, start=ds.wiki_start, volume_panels=True)
+        price, tv, units = until(recent.values.index[0], ds.wg_price, ds.wg_tv, ds.wg_units)
+        hist = simulate(config, price, tv, unit_volume=units,
+                        first_obs=ds.wg_first, start=ds.wg_start)
         idx.values, idx.junction = chain(hist.values, recent.values)
         hm, rm = _weights_metrics(hist), _weights_metrics(recent)
         idx.metrics = pd.concat([hm.loc[hm.index < idx.junction],
@@ -230,8 +240,9 @@ def build_sectors(ds: Datasets) -> list[PublishedIndex]:
         idx = PublishedIndex(sector_code(sector), sector, "sector",
                              SECTORS.get(sector, ""), scfg, sector=sector)
         try:
-            hist = simulate(scfg, ds.wg_price[cols_h], ds.wg_tv[cols_h],
-                            unit_volume=ds.wg_units[cols_h],
+            price, tv, units = until(recent.values.index[0], ds.wg_price[cols_h],
+                                     ds.wg_tv[cols_h], ds.wg_units[cols_h])
+            hist = simulate(scfg, price, tv, unit_volume=units,
                             first_obs=ds.wg_first.reindex(cols_h), start=ds.wg_start)
             idx.values, idx.junction = chain(hist.values, recent.values)
             hm, rm = _weights_metrics(hist), _weights_metrics(recent)

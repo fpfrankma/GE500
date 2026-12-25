@@ -18,7 +18,7 @@ import logging
 import numpy as np
 import pandas as pd
 
-from ge500.flip.tax import EXEMPT_NAMES, ge_tax, net_margin
+from ge500.flip.tax import EXEMPT_NAMES, NOT_RESELLABLE, ge_tax, net_margin
 
 log = logging.getLogger(__name__)
 
@@ -44,7 +44,7 @@ def current_quotes(conn) -> pd.DataFrame:
     # A price at the 32-bit ceiling is an artefact, not a quote.
     df = df[(df["high_price"] > 0) & (df["low_price"] > 0)
             & (df["high_price"] < INT32_MAX - 1000)
-            & (df["buy_limit"] > 0)]
+            & (df["buy_limit"] > 0) & ~df["name"].isin(NOT_RESELLABLE)]
 
     df["quoted_margin"] = net_margin(df["low_price"], df["high_price"], df["exempt"])
     df["quoted_margin_pct"] = df["quoted_margin"] / df["low_price"]

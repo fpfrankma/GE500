@@ -510,21 +510,21 @@ def find_regimes(d: ResearchData) -> list[Story]:
     dd = ge / peak - 1.0
     # A bear phase is a drawdown of 20% or more from a record; it ends when a new
     # record is set. These are stated thresholds, not fitted ones.
-    in_bear = dd <= -0.20
     phases, current = [], None
-    for date, flag in in_bear.items():
-        if flag and current is None:
+    for date, depth in dd.items():
+        if depth <= -0.20 and current is None:
             current = date
-        elif not flag and current is not None:
+        elif depth >= 0 and current is not None:
             phases.append((current, date))
             current = None
-    if current is not None:
+    still_open = current is not None
+    if still_open:
         phases.append((current, ge.index[-1]))
     if not phases:
         return []
     longest = max(phases, key=lambda p: (p[1] - p[0]).days)
     days = (longest[1] - longest[0]).days
-    ongoing = longest[1] == ge.index[-1] and bool(in_bear.iloc[-1])
+    ongoing = still_open and longest == phases[-1]
 
     return [Story(
         slug="ge500-bear-phases",

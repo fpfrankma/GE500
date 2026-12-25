@@ -60,7 +60,7 @@ RULES: list[Rule] = [
      "Treasure Trail & Cosmetics", "Cosmetic kits", 0.85),
 
     # ================= ammunition (before metals/equipment) ====================
-    (r"\b(arrows?|bolts?|darts?|javelins?|knives|knife|throwing axe|"
+    (r"\b(arrows?|bolts?(?! of cloth)|darts?|javelins?|knives|knife|throwing axe|"
      r"chinchompas?|cannonball|blessed bolt)\b(?!.*\b(tips?|shafts?|heads?|pack)\b)",
      "Runes, Ammunition & Charges", "Ammunition", 0.90),
     (r"\batlatl dart\b", "Runes, Ammunition & Charges", "Ammunition", 0.90),
@@ -77,7 +77,7 @@ RULES: list[Rule] = [
 
     # ================= crafting/fletching intermediates ========================
     (r"\b(arrowtips?|bolt tips?|dart tips?|javelin tips?|arrow shafts?|"
-     r"javelin heads?|bowstring|crossbow string|unstrung|limbs?)\b",
+     r"javelin heads?|bow ?string|crossbow string|unstrung|limbs?)\b",
      "Skilling Supplies", "Fletching intermediates", 0.90),
     # skilling tools: named explicitly so "Granite hammer" (a melee weapon) and
     # "Dragon pickaxe" (a mining tool) cannot collide on a shared suffix
@@ -115,6 +115,9 @@ RULES: list[Rule] = [
      "Herblore Supplies", "Secondaries", 0.85),
 
     # ================= food & potions ==========================================
+    # charged jewellery carries its charges the way a potion carries its doses
+    (r"\b(amulet|necklace|ring|bracelet|pendant)\b.*\(\d\)$",
+     "Equipment Accessories", "Jewellery", 0.90),
     (r"\(\d\)$|\(m\d\)$", "Food & Potions", "Potions", 0.90),   # e.g. "Prayer potion(4)"
     (r"\b(potion|brew|mix|antidote|antifire|antipoison|restore|serum|"
      r"elixir|tonic|dose)\b", "Food & Potions", "Potions", 0.85),
@@ -147,7 +150,7 @@ RULES: list[Rule] = [
     (r"\bbars?$", "Raw Materials", "Smithing metal", 0.95),
     (rf"\b(uncut ({_GEMS}))\b", "Raw Materials", "Gems", 0.95),
     (rf"^({_GEMS})$", "Raw Materials", "Gems", 0.85),
-    (r"\b(dragonhide|dragon leather|d'?hide)\b(?!.*\b(body|chaps|vamb|coif|"
+    (r"\b(dragonhide|dragon leather|d'?hide)\b(?!.*\b(body|chaps|vamb|vambraces|coif|"
      r"shield|top|bottom)\b)", "Raw Materials", "Hides & leather", 0.85),
     (r"\b(leather|hide)$", "Raw Materials", "Hides & leather", 0.80),
 
@@ -192,6 +195,8 @@ RULES: list[Rule] = [
     # NOTE: no leading \b on bow — "longbow"/"shortbow" must match.
     (r"bow\b|\b(blowpipe|ballista|atlatl|tonalztics)\b",
      "Ranged Equipment", "Ranged weapons", 0.90),
+    # The Armadyl godsword is a melee weapon in a ranged god's name.
+    (r"\b(godsword|armadyl hilt)\b", "Melee Equipment", "Melee weapons", 0.95),
     # The three "Moons of Peril" sets split by style: Blood=melee (melee rule),
     # Blue=magic (magic rule), Eclipse=ranged.
     (r"\b(masori|armadyl|karil's|d'?hide (body|chaps|vamb)|coif|"

@@ -12,6 +12,16 @@ extrapolated from a single good trade.
 > Fill capacity on the post-switch (Jagex) panel will differ, because the median
 > item's recorded volume rose about 1.4x at the switch.
 
+> **Correction, 2026-12-24. The profit figures on this page used half the real tax.** The
+> runs charged a sale tax of 1%. The real rate has been
+> [2% since 2025-05-29](https://oldschool.runescape.wiki/w/Grand_Exchange#Tax),
+> so each sale kept about one percentage point too much, which is a large share
+> of a typical margin. The test also bought and sold at fractions of a coin and
+> counted Bonds, which can't be resold without a fee. The code is fixed: the tax
+> is right for each date, prices are whole coins, and Bonds are left out. The
+> figures have not been measured again yet. Until they are, read the tables for
+> their shape (what saturates, which rules help), not for how much you would earn.
+
 ## The short version
 
 **Flipping profit is bounded by Grand Exchange offer slots and four-hour buy
@@ -113,8 +123,8 @@ The naive version — quote both sides every bar, hold until filled — lost
 That is textbook adverse selection: your buy only fills when the price is
 falling. Each fix below is something a human flipper actually does.
 
-1. **Spread gate.** Never open a flip into a spread that cannot pay the 1% sale
-   tax. This was the single largest source of losses.
+1. **Spread gate.** Never open a flip into a spread that cannot pay the 2% sale
+   tax (1% in the runs below). This was the single largest source of losses.
 2. **One flip in flight per item.** Buying while already long is how the naive
    version accumulated thousands of unsellable units.
 3. **Exit-liquidity gate.** Do not buy an item that has not shown, over the

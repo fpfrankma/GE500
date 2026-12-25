@@ -19,7 +19,6 @@ from ge500.flip import portfolio as PF
 from ge500.flip import screen as SC
 from ge500.flip import swing as SW
 from ge500.flip.fills import FillAssumptions
-from ge500.flip.tax import EXEMPT_NAMES
 
 M = 1_000_000.0
 
@@ -127,22 +126,12 @@ def cmd_validate(conn, args) -> int:
     lo, hi = bars["interval_start"].min(), bars["interval_start"].max()
     split = lo + (hi - lo) / 2
 
-    def slice_run(sub, a):
-        rows = []
-        for iid, g in sub.groupby("item_id", sort=False):
-            nm = str(g["name"].iloc[0])
-            r = BT.backtest_item(g, int(iid), nm, float(g["buy_limit"].iloc[0]), a,
-                                 exempt=nm in EXEMPT_NAMES)
-            if r.round_trips or r.units_bought:
-                rows.append(r.as_row())
-        return pd.DataFrame(rows)
-
     print(f"window {lo:%Y-%m-%d %H:%M} .. {hi:%Y-%m-%d %H:%M} UTC, split {split:%m-%d %H:%M}")
     print(f"\n{'part':>6} {'in-sample':>12} {'OUT-OF-SAMPLE':>14} {'per day':>10} {'held up':>9}")
     for p in args.participations:
         a = FillAssumptions(participation=p)
-        train = slice_run(bars[bars["interval_start"] < split], a)
-        test = slice_run(bars[bars["interval_start"] >= split], a)
+        train = BT.run_items(bars[bars["interval_start"] < split], a)
+        test = BT.run_items(bars[bars["interval_start"] >= split], a)
         if train.empty or test.empty:
             continue
         alloc = PF.allocate(train, capital=args.capital, slots=args.slots)

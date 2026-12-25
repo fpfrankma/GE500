@@ -6,6 +6,7 @@ import { fmtGp, fmtIndex, fmtPct, toneOf } from "@/lib/format";
 import { PANEL_LABELS } from "@/lib/provenance";
 import {
   getBreadth,
+  getDailyValues,
   getIndexHeader,
   getIndexSeries,
   getObservedStart,
@@ -55,7 +56,7 @@ export default async function HomePage() {
   const worstSector = sectors.at(-1);
   const activityLatest = activity.at(-1)?.value ?? null;
   const activityPanel = PANEL_LABELS[activity.at(-1)?.panel ?? ""];
-  const realizedVol = realizedVolatility(series.map((p) => p.value));
+  const realizedVol = realizedVolatility(await getDailyValues("GE500", 31));
 
   return (
     <>

@@ -13,32 +13,44 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from ge500.flip import backtest as BT
 from ge500.flip import portfolio as PF
 from ge500.flip import swing as SW
 from ge500.flip.backtest import backtest_item
 from ge500.flip.fills import (FillAssumptions, buy_fill_quantity,
                               sell_fill_quantity, two_sided_share)
-from ge500.flip.tax import (breakeven_sell, effective_tax_rate, ge_tax,
+from ge500.flip.tax import (NOT_RESELLABLE, breakeven_sell, effective_tax_rate, ge_tax,
                             net_margin)
 
 
 # --------------------------------------------------------------------------- tax
-def test_tax_is_one_percent_floored():
-    assert ge_tax(1000) == 10
-    assert ge_tax(199) == 1          # floor(1.99)
-    assert ge_tax(150) == 1
+def test_tax_is_two_percent_floored():
+    assert ge_tax(1000) == 20
+    assert ge_tax(149) == 2          # floor(2.98)
+    assert ge_tax(150) == 3
+    assert all(ge_tax(50 * k) == k for k in range(1, 5000))      # exact at every step
 
 
-def test_no_tax_below_one_hundred():
-    assert ge_tax(99) == 0
-    assert ge_tax(100) == 1
+def test_no_tax_below_fifty():
+    assert ge_tax(49) == 0
+    assert ge_tax(50) == 1
 
 
-def test_tax_cap_binds_at_five_hundred_million():
-    assert ge_tax(500_000_000) == 5_000_000
+def test_tax_follows_the_date_of_the_sale():
+    assert ge_tax(1000, when="2021-12-08") == 0
+    assert ge_tax(1000, when="2021-12-09") == 10
+    assert ge_tax(99, when="2025-05-28") == 0
+    assert ge_tax(1000, when="2025-05-28") == 10
+    assert ge_tax(1000, when="2025-05-29") == 20
+    days = pd.Series(pd.to_datetime(["2020-01-01", "2024-01-01", "2026-01-01"]))
+    assert ge_tax(np.array([1000.0] * 3), when=days).tolist() == [0.0, 10.0, 20.0]
+
+
+def test_tax_cap_binds_at_two_hundred_fifty_million():
+    assert ge_tax(250_000_000) == 5_000_000
     assert ge_tax(2_000_000_000) == 5_000_000
-    # below the cap it is still a true 1%
-    assert ge_tax(499_000_000) == 4_990_000
+    # below the cap it is still a true 2%
+    assert ge_tax(249_000_000) == 4_980_000
 
 
 def test_exempt_items_pay_nothing():
@@ -47,18 +59,20 @@ def test_exempt_items_pay_nothing():
 
 
 def test_effective_rate_falls_above_the_cap():
-    assert effective_tax_rate(1_000_000) == pytest.approx(0.01, abs=1e-6)
+    assert effective_tax_rate(1_000_000) == pytest.approx(0.02, abs=1e-6)
     assert effective_tax_rate(2_000_000_000) == pytest.approx(0.0025, abs=1e-6)
 
 
 def test_breakeven_sell_never_loses():
-    for buy in (1, 99, 100, 137, 5_000, 1_234_567):
-        assert net_margin(buy, breakeven_sell(buy)) >= 0
+    for buy in (1, 49, 50, 99, 100, 137, 5_000, 1_234_567, 249_000_000, 900_000_000):
+        sell = breakeven_sell(buy)
+        assert net_margin(buy, sell) >= 0
+        assert net_margin(buy, sell - 1) < 0, f"{sell} is not the lowest price for {buy}"
 
 
 def test_tax_is_vectorised():
     out = ge_tax(np.array([50.0, 1000.0, 1e9]))
-    assert out.tolist() == [0.0, 10.0, 5_000_000.0]
+    assert out.tolist() == [1.0, 20.0, 5_000_000.0]
 
 
 # ------------------------------------------------------------------------- fills
@@ -156,8 +170,9 @@ def test_swing_signals_are_shifted():
     tampered = df.copy()
     tampered.loc[60:, ["hi", "lo"]] *= 5
     sig2 = SW.build_signals(tampered, p)
-    for col in ("z", "ma", "sd", "ret_lb", "liq", "typ_spread"):
-        a, b = sig[col].to_numpy()[:60], sig2[col].to_numpy()[:60]
+    for col in ("z", "ma", "sd", "ret_lb", "liq", "typ_spread", "edge"):
+        # Up to and including day 60, whose own bar is the first one changed.
+        a, b = sig[col].to_numpy()[:61], sig2[col].to_numpy()[:61]
         both = np.isfinite(a) & np.isfinite(b)
         assert np.allclose(a[both], b[both]), f"{col} leaked information from the future"
 
@@ -302,3 +317,59 @@ def test_anti_trap_cap_limits_assumed_capture():
     capped = SW._prices(bar, SW.SwingParams(execution="patient", max_capture_vs_typical=2.0))
     uncapped = SW._prices(bar, SW.SwingParams(execution="cross"))
     assert capped[1] - capped[0] < (uncapped[0] - uncapped[1]) / 2
+
+
+# ------------------------------------------------------------- clock and coins
+def test_offers_are_whole_coins():
+    """201.2 / 204.6 looks like a 3.4 gp spread. Nobody can offer those prices:
+    202 and 204 leave 2 gp, and the tax on 204 is 4."""
+    n = 200
+    res = backtest_item(_bars(np.full(n, 204.6), np.full(n, 201.2), hv=np.full(n, 5000),
+                              lv=np.full(n, 5000)), 1, "x", 30_000, FillAssumptions())
+    assert res.units_bought == 0
+    res = backtest_item(_bars(np.full(n, 220.6), np.full(n, 201.2), hv=np.full(n, 5000),
+                              lv=np.full(n, 5000)), 1, "x", 30_000, FillAssumptions())
+    assert res.units_sold > 0
+    # 202 to buy, 220 to sell, 4 of tax
+    assert res.realised_gp == pytest.approx(res.units_sold * (220 - 202 - 4))
+
+
+def test_a_buy_that_ends_after_a_one_sided_bar_is_still_sold_at_the_ask():
+    n = 120
+    hi, lo = np.full(n, 1100.0), np.full(n, 1000.0)
+    hi[60::2] = np.nan                       # every other bar nobody instant-bought
+    res = backtest_item(_bars(hi, lo, hv=np.where(np.isnan(hi), 0, 400), lv=np.full(n, 400)),
+                        1, "x", 60, FillAssumptions(participation=0.1))
+    assert res.round_trips > 1
+    assert res.winning_trips == res.round_trips
+    assert res.realised_gp == pytest.approx(res.units_sold * (1100 - 1000 - 22))
+
+
+def test_a_quiet_item_is_scored_per_hour_not_per_trade():
+    """The same trades spread over three times the time earn a third per hour."""
+    start = pd.Timestamp("2026-10-05", tz="UTC")
+    n = 288
+    base = _bars(np.full(n, 1100.0), np.full(n, 1000.0), hv=np.full(n, 100), lv=np.full(n, 100))
+    base = base.assign(name="x", buy_limit=1e9, item_id=1)
+    busy = base.assign(interval_start=pd.date_range(start, periods=n, freq="5min"))
+    quiet = base.assign(interval_start=pd.date_range(start, periods=n, freq="15min"))
+    a = FillAssumptions(min_exit_flow_share=0.0)
+    r_busy = BT.run_items(busy, a).iloc[0]
+    r_quiet = BT.run_items(quiet, a).iloc[0]
+    assert r_busy["hours"] == pytest.approx(24.0)
+    assert r_quiet["hours"] == pytest.approx(71.8, abs=0.1)
+    assert 0 < r_quiet["gp_per_hour"] < 0.5 * r_busy["gp_per_hour"]
+
+
+def test_the_spread_signal_does_not_buy_todays_blowout():
+    n = 60
+    d = pd.date_range("2025-07-01", periods=n, freq="D")
+    df = pd.DataFrame({"item_id": 1, "d": d, "hi": 1005.0, "lo": 1000.0, "hv": 1e6, "lv": 1e6,
+                       "name": "x", "buy_limit": 1000.0})
+    df.loc[40, "hi"] = 1100.0
+    res = SW.run(df, 1e8, SW.SwingParams(signal="spread", execution="patient", lookback=10))
+    assert res["trades"].empty
+
+
+def test_bonds_are_not_a_flip():
+    assert "Old school bond" in NOT_RESELLABLE

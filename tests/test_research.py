@@ -587,3 +587,21 @@ class TestShootingScripts:
         text = (built["combat-style-analysis"] / "shooting_script.md").read_text(encoding="utf-8")
         assert "Price is not usefulness" in text
         assert "does not prove" in text.lower() or "NOT prove" in text
+
+
+def test_a_bear_phase_lasts_until_a_new_record():
+    """Bouncing above -20% does not end it."""
+    from types import SimpleNamespace
+    from ge500.research.finders import find_regimes
+    days = pd.date_range("2024-01-01", periods=8)
+    level = pd.Series([100, 79, 85, 78, 90, 101, 100, 99.0], index=days)
+    story = find_regimes(SimpleNamespace(series=lambda _n: level))[0]
+    text = story.summary + str(story.evidence)
+    assert "2024-01-02" in text and "2024-01-06" in text
+
+
+def test_no_calendar_gives_an_empty_study_with_its_columns():
+    from ge500.research import event_study as ES
+    s = pd.Series([1.0, 2.0], index=pd.date_range("2024-01-01", periods=2))
+    res = ES.study_many(s, pd.DataFrame(columns=["date", "title", "category", "verified"]))
+    assert res.empty and res[res["category"] == "boss"][["event", "date", "abnormal_7d"]].empty

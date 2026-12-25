@@ -33,7 +33,7 @@ import psycopg
 from ge500 import db
 from ge500.api.client import WikiClient
 from ge500.config import Config
-from ge500.ingest.interval import ingest_interval
+from ge500.ingest.interval import TABLES, ingest_interval
 from ge500.ingest.latest import ingest_latest
 from ge500.ingest.mapping import ingest_mapping
 from ge500.ingest.timestamps import (
@@ -111,10 +111,22 @@ def _port_open(host: str, port: int) -> bool:
 
 
 def _missing_intervals(conn, table: str, expected: list) -> list:
+    """Expected intervals the collector has not fetched yet.
+
+    Rows alone do not show that: a per-item backfill (source_historical) can
+    leave a handful of items in an interval nobody has fetched for the rest.
+    What counts is a row the collector observed, or a run of it that succeeded.
+    """
+    job = next(job_name for t, job_name in TABLES.values() if t == table)
     with conn.cursor() as cur:
         cur.execute(
-            f"SELECT DISTINCT interval_start FROM {table} WHERE interval_start = ANY(%s)",
-            (expected,),
+            f"""SELECT DISTINCT interval_start FROM {table}
+                WHERE interval_start = ANY(%(at)s) AND provenance = 'observed'
+                UNION
+                SELECT target_interval FROM pipeline_runs
+                WHERE job_name = %(job)s AND status = 'success'
+                  AND target_interval = ANY(%(at)s)""",
+            {"at": expected, "job": job},
         )
         present = {r[0] for r in cur.fetchall()}
     return [t for t in expected if t not in present]

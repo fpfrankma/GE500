@@ -165,6 +165,22 @@ def write_breadth(conn: psycopg.Connection, market: pd.DataFrame,
     return len(rows)
 
 
+def per_day_median(rows: pd.DataFrame, column: str, n_days: int) -> pd.Series:
+    """Median per item over all `n_days` days of the window.
+
+    There is no row for a day on which an item did not trade, but it is a day,
+    and it counts as zero, as it does in the index engine. Without it an item
+    that sells once a month looks as liquid as one that sells that much daily.
+    """
+    def median(values: pd.Series) -> float:
+        zeros = np.zeros(max(n_days - values.notna().sum(), 0))
+        return float(np.median(np.concatenate([values.dropna().to_numpy(dtype="float64"), zeros])))
+
+    if rows.empty:
+        return pd.Series(dtype="float64")
+    return rows.groupby("item_id")[column].apply(median)
+
+
 def write_item_snapshot(conn: psycopg.Connection, ds: Datasets,
                         ge500: PublishedIndex) -> int:
     stats = ds.stats
@@ -178,8 +194,8 @@ def write_item_snapshot(conn: psycopg.Connection, ds: Datasets,
     # only when the baseline comes from the same panel as the day it judges.
     keep, vol_panel, ratio_ok = baseline_days(window["date"], latest, SNAPSHOT_PANEL_MIN_DAYS)
     vol_window = window[window["date"].isin(keep)]
-    med_tv = vol_window.groupby("item_id")["traded_value"].median()
-    med_vol = vol_window.groupby("item_id")["total_volume"].median()
+    med_tv = per_day_median(vol_window, "traded_value", len(keep))
+    med_vol = per_day_median(vol_window, "total_volume", len(keep))
 
     sectors = ds.sectors.set_index("item_id")
     weights = (ge500.recent.target_weights[max(ge500.recent.target_weights)]
@@ -200,7 +216,7 @@ def write_item_snapshot(conn: psycopg.Connection, ds: Datasets,
               ("moderately_traded", 0.50), ("thinly_traded", 0.25)]}
 
     def tier_of(value: float | None) -> str | None:
-        if value is None or not np.isfinite(value) or value <= 0:
+        if value is None or not np.isfinite(value):
             return "no_trades"
         for label in ("extremely_liquid", "liquid", "moderately_traded", "thinly_traded"):
             if value >= edges[label]:

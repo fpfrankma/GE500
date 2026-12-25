@@ -32,6 +32,7 @@ def load_daily_observations(conn: psycopg.Connection) -> pd.DataFrame:
 def load_stats(conn: psycopg.Connection, columns: list[str] | None = None) -> pd.DataFrame:
     cols = ", ".join(["item_id", "date"] + (columns or [
         "representative_price", "traded_value", "total_volume", "return_1d",
+        "return_7d", "return_30d",
         "volatility_30d", "moving_average_7d", "moving_average_30d",
         "high_30d", "low_30d", "observation_count", "source_quality",
     ]))

@@ -580,6 +580,35 @@ export async function getReportDates(limit = 60): Promise<string[]> {
   return rows.map((r) => ISO(r.date));
 }
 
+/** The last `n` daily values, every one of them. Chart series are thinned out to
+ *  a few hundred points, so nothing per-day may be computed from those. */
+export async function getDailyValues(code: string, n: number): Promise<number[]> {
+  const rows = await query<Record<string, unknown>>(
+    `SELECT v.value FROM index_values v JOIN indices i USING (index_id)
+     WHERE i.code = $1 ORDER BY v.date DESC LIMIT $2`,
+    [code, n]
+  );
+  return rows.map((r) => num(r.value) as number).reverse();
+}
+
+/** Change of a macro series over the last `days` days, from the stored days
+ *  themselves: against the last value on or before that date. */
+export async function getMacroChange(code: string, days: number): Promise<number | null> {
+  const rows = await query<Record<string, unknown>>(
+    `WITH latest AS (SELECT date, value FROM macro_series
+                     WHERE code = $1 ORDER BY date DESC LIMIT 1)
+     SELECT latest.value AS now,
+            (SELECT m.value FROM macro_series m
+             WHERE m.code = $1 AND m.date <= latest.date - $2::int
+             ORDER BY m.date DESC LIMIT 1) AS was
+     FROM latest`,
+    [code, days]
+  );
+  const now = num(rows[0]?.now);
+  const was = num(rows[0]?.was);
+  return now !== null && was !== null && was > 0 ? now / was - 1 : null;
+}
+
 export async function getMacroSeries(
   code: string,
   maxPoints = 420
