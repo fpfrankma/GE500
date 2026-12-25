@@ -112,13 +112,18 @@ def cmd_basket(conn, args) -> int:
     return 0
 
 
+# Which items may be picked is decided on the first half alone. A filter over the whole window would leave out an item
+# because it stopped trading later, which is what the second half is there to find out.
+MIN_TRAIN_BARS = 100
+
+
 def cmd_validate(conn, args) -> int:
     """Pick items on the first half of the window, score them on the second.
 
     In-sample rankings are the standard way a flipping backtest lies to you.
     This is the only number worth quoting.
     """
-    bars = BT.load_bars(conn, hours=args.hours)
+    bars = BT.load_bars(conn, hours=args.hours, min_bars=1)
     if bars.empty:
         print("no 5-minute bars in that window")
         return 1
@@ -130,7 +135,7 @@ def cmd_validate(conn, args) -> int:
     print(f"\n{'part':>6} {'in-sample':>12} {'OUT-OF-SAMPLE':>14} {'per day':>10} {'held up':>9}")
     for p in args.participations:
         a = FillAssumptions(participation=p)
-        train = BT.run_items(bars[bars["interval_start"] < split], a)
+        train = BT.run_items(BT.busy_enough(bars[bars["interval_start"] < split], MIN_TRAIN_BARS), a)
         test = BT.run_items(bars[bars["interval_start"] >= split], a)
         if train.empty or test.empty:
             continue

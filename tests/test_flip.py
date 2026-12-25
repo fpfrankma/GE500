@@ -9,12 +9,17 @@ peeked at a future bar, the two diverge.
 
 from __future__ import annotations
 
+from argparse import Namespace
+from itertools import combinations
+
 import numpy as np
 import pandas as pd
 import pytest
 
 from ge500.flip import backtest as BT
+from ge500.flip import cli as CLI
 from ge500.flip import portfolio as PF
+from ge500.flip import screen as SCR
 from ge500.flip import swing as SW
 from ge500.flip.backtest import backtest_item
 from ge500.flip.fills import (FillAssumptions, buy_fill_quantity,
@@ -367,9 +372,169 @@ def test_the_spread_signal_does_not_buy_todays_blowout():
     df = pd.DataFrame({"item_id": 1, "d": d, "hi": 1005.0, "lo": 1000.0, "hv": 1e6, "lv": 1e6,
                        "name": "x", "buy_limit": 1000.0})
     df.loc[40, "hi"] = 1100.0
-    res = SW.run(df, 1e8, SW.SwingParams(signal="spread", execution="patient", lookback=10))
+    res = SW.run(df, 1e8, SW.SwingParams(signal="spread", execution="patient", lookback=10,
+                                              min_history_days=0))
     assert res["trades"].empty
 
 
 def test_bonds_are_not_a_flip():
     assert "Old school bond" in NOT_RESELLABLE
+
+
+# ------------------------------------------------------ quotes, volumes and history
+def test_quotes_come_from_the_bar_before():
+    """Bar 1 is cheaper than bar 0. An offer placed in bar 1 can only know bar 0's price."""
+    hi, lo = np.full(3, 1100.0), np.full(3, 1000.0)
+    hi[1:], lo[1:] = 1050.0, 900.0
+    res = backtest_item(_bars(hi, lo), 1, "x", 10_000, FillAssumptions(participation=0.1))
+    assert res.units_bought > 0
+    assert res.peak_inventory_value / res.peak_units == pytest.approx(1000.0)
+
+
+def test_a_time_stop_cannot_sell_more_than_the_market_buys():
+    """10,000 units bought from a rush of sellers, then five trades a bar. Our tenth of five is nobody."""
+    n = 120
+    hv, lv = np.full(n, 5.0), np.full(n, 5.0)
+    lv[1:3] = 100_000.0
+    res = backtest_item(_bars(np.full(n, 10_900.0), np.full(n, 10_000.0), hv=hv, lv=lv), 1, "x", 10_000,
+                        FillAssumptions(participation=0.1, max_hold_bars=48, min_exit_flow_share=0.0))
+    assert res.units_bought == 10_000
+    assert res.units_sold == 0 and res.end_units == 10_000
+    assert res.unrealised_gp == pytest.approx(-10_000 * 200)          # the sale tax it still has to pay
+
+
+def _days(n=40, **over) -> pd.DataFrame:
+    base = {"item_id": 1, "d": pd.date_range("2025-07-01", periods=n, freq="D"), "hi": 1000.0, "lo": 1000.0,
+            "hv": 1e4, "lv": 1e4, "name": "x", "buy_limit": 1e6}
+    return pd.DataFrame({**base, **over})
+
+
+def _swing(df, monkeypatch, buy_on, capital=1e6, **params):
+    """Run the swing engine with a purchase forced on one day, so that a test decides only what follows."""
+    def only_then(day, p):
+        return day if day["d"].iloc[0] == pd.Timestamp(buy_on) else day.iloc[0:0]
+    monkeypatch.setattr(SW, "_entry_rank", only_then)
+    p = SW.SwingParams(**{"signal": "momentum", "execution": "mid", "lookback": 5, "slots": 1, **params})
+    return SW.run(df, capital, p)
+
+
+def test_a_day_without_trade_keeps_the_last_price_not_the_cost(monkeypatch):
+    df = _days()
+    df.loc[11:, ["hi", "lo"]] = 900.0
+    df = df.drop(index=[13, 14])
+    other = _days(item_id=2, name="y")                   # keeps the missing days in the calendar
+    res = _swing(pd.concat([df, other]), monkeypatch, "2025-07-11", stop_loss=-0.5, max_hold_days=99)
+    curve = res["curve"].set_index("d")["equity"]
+    assert curve["2025-07-14"] == pytest.approx(curve["2025-07-13"])
+    assert curve["2025-07-14"] < 0.95e6
+
+
+def test_selling_over_several_days_is_one_round_trip(monkeypatch):
+    df = _days()
+    df.loc[12:, ["hi", "lo"]] = 1100.0
+    df.loc[12:, ["hv", "lv"]] = 1000.0                   # 100 units a day of the 1,000 held
+    res = _swing(df, monkeypatch, "2025-07-11")
+    assert len(res["trades"].query("side == 'sell'")) == 10
+    s = SW.summarise(res)
+    assert s["round_trips"] == 1 and s["win_rate"] == 1.0
+
+
+def test_a_target_is_decided_on_yesterdays_price(monkeypatch):
+    """One good day, then back. The average of the good day is only known when the day is over."""
+    df = _days()
+    df.loc[12, ["hi", "lo"]] = 1100.0
+    sold = _swing(df, monkeypatch, "2025-07-11")["trades"].query("side == 'sell'")
+    assert sold["d"].iloc[0] == pd.Timestamp("2025-07-14")
+    assert sold["px"].iloc[0] == 1000.0
+
+
+def test_a_target_has_to_pay_the_tax(monkeypatch):
+    df = _days()
+    df.loc[12:, ["hi", "lo"]] = 1015.0                   # 15 up, 20 of tax
+    sold = _swing(df, monkeypatch, "2025-07-11")["trades"].query("side == 'sell'")
+    assert set(sold["reason"]) == {"time"}
+
+
+def test_an_order_fills_from_one_side_of_the_flow(monkeypatch):
+    """10,000 instant-buys and 100 instant-sells: a resting buy offer sees the 100."""
+    df = _days(hi=1050.0, hv=10_000.0, lv=100.0)
+    for execution, units in (("patient", 10), ("mid", 10), ("cross", 1000)):
+        res = _swing(df, monkeypatch, "2025-07-11", capital=1e9, execution=execution)
+        assert res["trades"].iloc[0]["qty"] == units, execution
+
+
+def test_no_exit_is_bigger_than_the_days_flow(monkeypatch):
+    df = _days()
+    df.loc[11:, ["hv", "lv"]] = 50.0
+    sold = _swing(df, monkeypatch, "2025-07-11", max_hold_days=5)["trades"].query("side == 'sell'")
+    assert len(sold) and sold["qty"].max() <= 5
+
+
+def test_an_item_without_a_usual_spread_gets_no_capture():
+    df = _days(hi=5.0, lo=5.0)
+    df.loc[30, "hi"] = 6.0
+    df["exempt"] = False
+    sig = SW.build_signals(df, SW.SwingParams(lookback=10))
+    assert SW._prices(next(sig.iloc[[30]].itertuples()), SW.SwingParams(execution="patient")) == (5.5, 5.5)
+
+
+def test_history_is_counted_as_of_the_day():
+    """An item that later goes quiet can still be bought while it trades, but not before it has a history."""
+    df = _days(100, hi=1100.0)
+    p = SW.SwingParams(signal="spread", execution="patient", lookback=5, min_daily_value=0, min_history_days=60)
+    bought = SW.run(df, 1e8, p)["trades"].query("side == 'buy'")
+    assert bought["d"].min() == pd.Timestamp("2025-07-01") + pd.Timedelta(days=60)
+
+
+def test_allocator_is_never_worse_with_more_capital():
+    pool = _pool(gp_per_hour=[100.0, 60.0, 5.0, 1.0], capital_required=[950.0, 500.0, 500.0, 5000.0])
+    assert PF.allocate(pool, capital=950, slots=2).gp_per_hour == 100
+    assert PF.allocate(pool, capital=1000, slots=2).gp_per_hour == 100
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_allocator_matches_trying_every_basket(seed):
+    rng = np.random.default_rng(seed)
+    n, slots, capital = 11, 4, 2000.0
+    pool = pd.DataFrame({"item_id": range(n), "name": "x", "round_trips": 20, "win_rate": 0.9,
+                         "gp_per_hour": rng.uniform(1, 100, n), "capital_required": rng.uniform(50, 1500, n)})
+    best = max(sum(pool["gp_per_hour"][i] for i in c) for k in range(1, slots + 1)
+               for c in combinations(range(n), k) if sum(pool["capital_required"][i] for i in c) <= capital)
+    got = PF.allocate(pool, capital=capital, slots=slots)
+    assert got.gp_per_hour == pytest.approx(best)
+    assert got.capital_used <= capital and len(got.items) <= slots
+
+
+def test_validate_can_pick_an_item_that_dies_later(monkeypatch, capsys):
+    """Busy in the first half, gone in the second: a trader choosing at the split would have picked it."""
+    start = pd.Timestamp("2026-10-05", tz="UTC")
+
+    def item(iid, bars):
+        b = _bars(np.full(bars, 11_000.0), np.full(bars, 10_000.0))
+        return b.assign(item_id=iid, name=f"i{iid}", buy_limit=1000.0,
+                        interval_start=pd.date_range(start, periods=bars, freq="5min"))
+    late = item(2, 400).iloc[390:]                       # only there to fix the window's end
+    everything = pd.concat([item(1, 190), late])
+    monkeypatch.setattr(BT, "load_bars", lambda conn, hours, min_bars=200: BT.busy_enough(everything, min_bars))
+    CLI.cmd_validate(None, Namespace(hours=48, participations=[0.1], capital=1e9, slots=8))
+    assert "0/1" in capsys.readouterr().out
+
+
+def test_the_screen_counts_the_hours_in_which_nothing_traded(monkeypatch):
+    """Two trades in two days, both two-sided with a margin, is not a liquid item."""
+    at = pd.date_range("2026-10-05", periods=576, freq="5min", tz="UTC")
+    row = {"hi": 1100.0, "lo": 1000.0, "hv": 100.0, "lv": 100.0}
+    rows = pd.concat([pd.DataFrame({"item_id": 1, "interval_start": at, "name": "busy", **row}),
+                      pd.DataFrame({"item_id": 2, "interval_start": at[[5, 300]], "name": "rare", **row})])
+
+    class Conn:
+        def cursor(self): return self
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def execute(self, *a): pass
+        def fetchone(self): return (1_000_000,)
+    monkeypatch.setattr(SCR.pd, "read_sql", lambda *a, **k: rows.copy())
+    got = SCR.persistence(Conn()).set_index("item_id")
+    assert got.loc[1, "two_sided_share"] == 1.0 and got.loc[1, "volume_per_bar"] == 200
+    assert got.loc[2, "two_sided_share"] == pytest.approx(2 / 576)
+    assert got.loc[2, "volume_per_bar"] == pytest.approx(400 / 576)

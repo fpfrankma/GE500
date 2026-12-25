@@ -91,50 +91,33 @@ def allocate(backtest: pd.DataFrame, capital: float, slots: int = MEMBER_SLOTS,
 
 
 def _knapsack(pool: pd.DataFrame, capital: float, slots: int) -> pd.DataFrame:
-    """Greedy by gold-per-hour-per-gold-of-capital, then a swap pass.
+    """The basket with the highest gold per hour that fits both the bankroll and the slots.
 
-    Exact bounded knapsack is unnecessary at this size and the greedy plus local
-    search is within a percent or two in practice; the ranking metric matters far
-    more than the last percent of packing efficiency.
+    Exact, because a greedy choice can earn less with more capital: a second item becomes affordable and pushes out
+    a better one. For every number of slots it keeps the baskets that no other basket beats on both cost and rate.
     """
-    pool = pool.assign(
-        efficiency=pool["gp_per_hour"] / pool["capital_required"].replace(0, np.nan))
-    # seed with the most capital-efficient items that fit
-    chosen_idx: list[int] = []
-    spent = 0.0
-    for idx, row in pool.sort_values("efficiency", ascending=False).iterrows():
-        if len(chosen_idx) >= slots:
-            break
-        if spent + row["capital_required"] <= capital:
-            chosen_idx.append(idx)
-            spent += row["capital_required"]
-
-    # swap pass: try replacing a held item with an unheld one that raises total
-    # gp/hour while still fitting the budget
-    improved = True
-    while improved:
-        improved = False
-        held = set(chosen_idx)
-        for cand_idx, cand in pool.iterrows():
-            if cand_idx in held:
-                continue
-            for out_idx in list(chosen_idx):
-                out = pool.loc[out_idx]
-                new_spend = spent - out["capital_required"] + cand["capital_required"]
-                if new_spend > capital:
-                    continue
-                if cand["gp_per_hour"] > out["gp_per_hour"]:
-                    chosen_idx.remove(out_idx)
-                    chosen_idx.append(cand_idx)
-                    spent = new_spend
-                    improved = True
-                    break
-            if improved:
-                break
-
-    return (pool.loc[chosen_idx]
-            .sort_values("gp_per_hour", ascending=False)
-            .drop(columns=["efficiency"]))
+    best = pool.sort_values(["gp_per_hour", "capital_required"], ascending=[False, True])
+    if best["capital_required"].head(slots).sum() <= capital:
+        return best.head(slots)                     # enough gold for the best of everything
+    cost, rate = best["capital_required"].to_numpy(float), best["gp_per_hour"].to_numpy(float)
+    # fronts[k]: (cost, rate, chosen rows) of the undominated baskets of k items, cheapest first
+    fronts = [(np.zeros(1), np.zeros(1), np.empty((1, 0), dtype=int))]
+    for i in range(len(best)):
+        grown = []
+        for k, (c, r, rows) in enumerate(fronts[:slots]):
+            fits = c + cost[i] <= capital
+            new = (c[fits] + cost[i], r[fits] + rate[i],
+                   np.hstack([rows[fits], np.full((int(fits.sum()), 1), i)]))
+            if k + 1 < len(fronts):
+                old = fronts[k + 1]
+                new = tuple(np.concatenate([a, b]) for a, b in zip(old, new))
+            order = np.lexsort((-new[1], new[0]))
+            new = tuple(a[order] for a in new)
+            ahead = np.concatenate([[-np.inf], np.maximum.accumulate(new[1])[:-1]]) if len(new[1]) else new[1]
+            grown.append(tuple(a[new[1] > ahead] for a in new))
+        fronts = [fronts[0]] + [front for front in grown if len(front[0])]
+    top = max(fronts, key=lambda front: front[1].max())
+    return best.iloc[top[2][int(top[1].argmax())]].sort_values("gp_per_hour", ascending=False)
 
 
 def capital_curve(backtest: pd.DataFrame, slots: int = MEMBER_SLOTS,

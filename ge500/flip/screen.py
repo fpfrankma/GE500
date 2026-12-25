@@ -67,7 +67,7 @@ def persistence(conn, hours: int = 168) -> pd.DataFrame:
     log.info("persistence computed from %s bars", label)
 
     df = pd.read_sql(
-        f"""SELECT o.item_id, o.avg_high_price AS hi, o.avg_low_price AS lo,
+        f"""SELECT o.item_id, o.interval_start, o.avg_high_price AS hi, o.avg_low_price AS lo,
                    o.high_price_volume AS hv, o.low_price_volume AS lv, i.name
             FROM {table} o JOIN items i USING (item_id)
             WHERE o.interval_start > now() - (%(h)s || ' hours')::interval""",
@@ -78,15 +78,18 @@ def persistence(conn, hours: int = 168) -> pd.DataFrame:
     df["margin"] = net_margin(df["lo"], df["hi"], df["exempt"])
     df["two_sided"] = df["hi"].notna() & df["lo"].notna() & (df["hv"] > 0) & (df["lv"] > 0)
 
+    # A row exists only for an interval in which the item traded. So shares and volumes are over every interval the
+    # collector has in this window, or an item that trades twice in two days would look like a busy one.
+    intervals = max(df["interval_start"].nunique(), 1)
     g = df.groupby("item_id")
     out = pd.DataFrame({
         "bars": g.size(),
-        "two_sided_share": g["two_sided"].mean(),
+        "two_sided_share": g["two_sided"].sum() / intervals,
         "margin_positive_share": g["margin"].apply(lambda s: float((s.dropna() > 0).mean())
                                                    if s.notna().any() else 0.0),
         "median_margin": g["margin"].median(),
         "margin_p25": g["margin"].quantile(0.25),
-        "volume_per_bar": (g["hv"].mean() + g["lv"].mean()),
+        "volume_per_bar": (g["hv"].sum() + g["lv"].sum()) / intervals,
     }).reset_index()
     out["bar_minutes"] = 5 if label == "5m" else 60
     return out

@@ -70,6 +70,10 @@ class SwingParams:
     # without removing the item.
     max_capture_vs_typical: float = 2.0
 
+    # Two-sided days an item must already have behind it before it may be bought. Counted as of each day,
+    # so an item that later goes quiet is still in the running while it trades.
+    min_history_days: int = 60
+
     def describe(self) -> str:
         return (f"{self.signal}, lookback {self.lookback}d, entry z {self.entry_z}, "
                 f"exit z {self.exit_z}, stop {self.stop_loss:.0%}, "
@@ -78,8 +82,8 @@ class SwingParams:
                 f"execution at {self.execution}")
 
 
-def load_daily(conn, start: str = "2025-01-01", min_days: int = 250) -> pd.DataFrame:
-    """Daily two-sided bars for items with enough history to trade.
+def load_daily(conn, start: str = "2025-01-01") -> pd.DataFrame:
+    """Daily two-sided bars of every item, also of those that stopped trading later (see min_history_days).
 
     The window starts in 2025 because that is when two-sided daily coverage
     becomes dense. Earlier years exist in `daily_prices_weirdgloop` but carry a
@@ -105,8 +109,7 @@ def load_daily(conn, start: str = "2025-01-01", min_days: int = 250) -> pd.DataF
     df = df[(df["hi"] > 0) & (df["lo"] > 0) & (df["hi"] < 2_147_000_000)
             & df["buy_limit"].notna() & (df["buy_limit"] > 0)
             & ~df["name"].isin(NOT_RESELLABLE)]
-    counts = df.groupby("item_id")["d"].transform("size")
-    df = df[counts >= min_days].reset_index(drop=True)
+    df = df.reset_index(drop=True)
     days = pd.DatetimeIndex(df["d"].drop_duplicates())
     n_new = int((day_panels(days) == JAGEX).sum())
     if 0 < n_new < len(days):
@@ -126,6 +129,7 @@ def build_signals(df: pd.DataFrame, p: SwingParams) -> pd.DataFrame:
     df["value"] = df["mid"] * (df["hv"] + df["lv"])
 
     g = df.groupby("item_id", sort=False)
+    df["seen_days"] = g.cumcount()          # two-sided days before this one
     # .shift(1) is the no-lookahead guarantee: every statistic below describes
     # the world as of the close of the previous day.
     prev = g["mid"].shift(1)
@@ -166,16 +170,31 @@ def _prices(bar, p: SwingParams) -> tuple[float, float]:
 
     # Passive both ways, but never assume more capture than this item normally
     # offers. Without the cap a single wild day dominates the whole backtest.
+    # An item whose typical spread is zero or not known yet gets no capture at all: both ways at the middle.
     typ = getattr(bar, "typ_spread", np.nan)
-    if np.isfinite(typ) and typ > 0:
-        allowed = mid * (typ * p.max_capture_vs_typical) / 2.0
-        return max(lo, mid - allowed), min(hi, mid + allowed)
-    return lo, hi
+    typ = float(typ) if np.isfinite(typ) and typ > 0 else 0.0
+    allowed = mid * (typ * p.max_capture_vs_typical) / 2.0
+    return max(lo, mid - allowed), min(hi, mid + allowed)
+
+
+def _capacity(bar, p: SwingParams, side: str) -> float:
+    """Units one order can fill in a day: our share of the flow that can fill it, not of both sides together.
+
+    A resting buy offer is filled by instant-sells, a resting sell offer by instant-buys. Crossing the spread
+    takes part in the flow of its own side. At the middle either could be short, so the thinner side counts."""
+    hv, lv = float(bar.hv), float(bar.lv)
+    if p.execution == "patient":
+        flow = lv if side == "buy" else hv
+    elif p.execution == "cross":
+        flow = hv if side == "buy" else lv
+    else:
+        flow = min(hv, lv)
+    return float(np.floor(flow * p.participation))
 
 
 def _entry_rank(day: pd.DataFrame, p: SwingParams) -> pd.DataFrame:
     """Candidates for today, best first. Uses only shifted columns."""
-    ok = day["liq"].fillna(0) >= p.min_daily_value
+    ok = (day["liq"].fillna(0) >= p.min_daily_value) & (day["seen_days"] >= p.min_history_days)
     if p.signal == "reversion":
         cand = day[ok & (day["z"] <= p.entry_z)]
         return cand.sort_values("z")                      # most oversold first
@@ -198,35 +217,33 @@ def run(df: pd.DataFrame, capital: float, p: SwingParams) -> dict:
     cash = float(capital)
     positions: dict[int, dict] = {}
     rows, trades = [], []
-    days = sorted(df["d"].unique())
+    trip = 0
 
-    for d in days:
-        day = df[df["d"] == d]
+    for d, day in df.groupby("d", sort=True):
         by_id = {int(r.item_id): r for r in day.itertuples()}
 
         # --- exits first, so the slot can be reused the same day -------------
         for iid in list(positions):
             pos = positions[iid]
             bar = by_id.get(iid)
-            if bar is None:
-                pos["held"] += 1
-                continue
             pos["held"] += 1
-            # Sell into the instant-sell benchmark when crossing the spread.
+            if bar is None:
+                continue                      # nobody traded both ways: nothing to sell into
             _, px = _prices(bar, p)
-            move = px / pos["entry_px"] - 1.0
+            # Decided on what was known last night: the price this position could have been sold for on the last
+            # day it traded. Today's average is only known when today is over, so it can't be the reason to sell.
+            known = pos["known_px"]
+            net = known - float(ge_tax(known, bool(bar.exempt), when=d))
             z_now = bar.z if np.isfinite(bar.z) else 0.0
-            hit_target = (z_now >= p.exit_z) if p.signal == "reversion" else (move > 0)
-            reason = ("stop" if move <= p.stop_loss else
+            hit_target = (z_now >= p.exit_z) if p.signal == "reversion" else (net > pos["entry_px"])
+            reason = ("stop" if known / pos["entry_px"] - 1.0 <= p.stop_loss else
                       "time" if pos["held"] >= p.max_hold_days else
                       "target" if hit_target else None)
+            pos["known_px"], pos["last_lo"] = px, float(bar.lo)
             if reason is None:
                 continue
-            sellable = min(pos["units"], np.floor((bar.hv + bar.lv) * p.participation))
-            if sellable <= 0 and reason != "time":
-                continue
-            qty = float(max(sellable, 0.0)) if reason != "time" else float(pos["units"])
-            qty = min(qty, pos["units"])
+            # A stop doesn't make buyers appear: every exit is held to our share of the day's flow.
+            qty = min(pos["units"], _capacity(bar, p, "sell"))
             if qty <= 0:
                 continue
             tax = float(ge_tax(px, bool(bar.exempt), when=d)) * qty
@@ -236,7 +253,8 @@ def run(df: pd.DataFrame, capital: float, p: SwingParams) -> dict:
             pos["units"] -= qty
             trades.append({"d": d, "item_id": iid, "name": bar.name, "side": "sell",
                            "qty": qty, "px": px, "pnl": proceeds - cost,
-                           "held": pos["held"], "reason": reason})
+                           "held": pos["held"], "reason": reason, "trip": pos["trip"],
+                           "closed": pos["units"] <= 0})
             if pos["units"] <= 0:
                 del positions[iid]
 
@@ -249,14 +267,14 @@ def run(df: pd.DataFrame, capital: float, p: SwingParams) -> dict:
                 iid = int(cand.item_id)
                 if iid in positions:
                     continue
-                px, _ = _prices(cand, p)
+                px, sell_px = _prices(cand, p)
                 if px <= 0:
                     continue
                 # Three independent caps, all real: the four-hour buy limit, the
                 # share of the day's flow we allow ourselves, and the cash we
                 # are willing to put in one slot.
                 limit_cap = float(cand.buy_limit) * BUY_LIMIT_WINDOWS_PER_DAY
-                flow_cap = np.floor((cand.hv + cand.lv) * p.participation)
+                flow_cap = _capacity(cand, p, "buy")
                 cash_cap = np.floor((cash / max(free, 1)) / px)
                 qty = float(min(limit_cap, flow_cap, cash_cap))
                 if qty <= 0:
@@ -265,18 +283,20 @@ def run(df: pd.DataFrame, capital: float, p: SwingParams) -> dict:
                 if cost > cash:
                     continue
                 cash -= cost
-                positions[iid] = {"units": qty, "entry_px": px, "held": 0,
-                                  "entry_d": d, "name": cand.name}
+                trip += 1
+                positions[iid] = {"units": qty, "entry_px": px, "held": 0, "entry_d": d, "name": cand.name,
+                                  "known_px": sell_px, "last_lo": float(cand.lo), "trip": trip}
                 trades.append({"d": d, "item_id": iid, "name": cand.name, "side": "buy",
                                "qty": qty, "px": px, "pnl": 0.0, "held": 0,
-                               "reason": "entry"})
+                               "reason": "entry", "trip": trip, "closed": False})
                 free -= 1
 
         # --- mark to market ---------------------------------------------------
         held_value = 0.0
         for iid, pos in positions.items():
             bar = by_id.get(iid)
-            px = float(bar.lo) if bar is not None else pos["entry_px"]
+            # On a day without two-sided trade: the last price seen, not the price paid, which would hide a loss.
+            px = float(bar.lo) if bar is not None else pos["last_lo"]
             held_value += pos["units"] * (px - float(ge_tax(px, pos["name"] in EXEMPT_NAMES, when=d)))
         rows.append({"d": d, "cash": cash, "held_value": held_value,
                      "equity": cash + held_value, "positions": len(positions)})
@@ -301,7 +321,11 @@ def summarise(res: dict) -> dict:
     peak = np.maximum.accumulate(eq)
     dd = (eq - peak) / peak
     daily_ret = np.diff(eq) / eq[:-1]
+    # One round trip is one position from purchase to the last unit sold, however many days the selling took.
     sells = tr[tr["side"] == "sell"] if not tr.empty else pd.DataFrame()
+    trips = (sells.groupby("trip").agg(pnl=("pnl", "sum"), held=("held", "max"), closed=("closed", "any"))
+             if len(sells) else pd.DataFrame({"pnl": [], "held": [], "closed": []}))
+    trips = trips[trips["closed"].astype(bool)]
     return {
         "days": days, "years": round(years, 2),
         "start": cap, "final": eq[-1],
@@ -309,9 +333,9 @@ def summarise(res: dict) -> dict:
         "max_drawdown": float(dd.min()),
         "sharpe_daily_annualised": float(np.nanmean(daily_ret) / np.nanstd(daily_ret) * np.sqrt(365))
         if len(daily_ret) > 2 and np.nanstd(daily_ret) > 0 else float("nan"),
-        "round_trips": len(sells),
-        "win_rate": float((sells["pnl"] > 0).mean()) if len(sells) else float("nan"),
-        "avg_hold_days": float(sells["held"].mean()) if len(sells) else float("nan"),
+        "round_trips": len(trips),
+        "win_rate": float((trips["pnl"] > 0).mean()) if len(trips) else float("nan"),
+        "avg_hold_days": float(trips["held"].mean()) if len(trips) else float("nan"),
         "gp_per_day": (eq[-1] - cap) / days,
         "pct_days_invested": float((curve["positions"] > 0).mean()),
     }

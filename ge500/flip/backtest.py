@@ -226,7 +226,8 @@ def backtest_item(bars: pd.DataFrame, item_id: int, name: str, buy_limit: float,
         # --- SELLING: the standing sell offer absorbs instant-buy flow -----
         elif state == "SELLING":
             held = t - trip_opened
-            if held >= assumptions.min_hold_bars:
+            dumping = held >= assumptions.max_hold_bars
+            if held >= assumptions.min_hold_bars and not dumping:
                 qty = sell_fill_quantity(offer_price, hi[t], hv[t], assumptions)
                 qty = float(min(qty, units))
                 if qty > 0:
@@ -249,23 +250,31 @@ def backtest_item(bars: pd.DataFrame, item_id: int, name: str, buy_limit: float,
                     res.winning_trips += 1
                 res.last_trip_equity = equity
                 state, units, cost_basis = "IDLE", 0.0, 0.0
-            elif held >= assumptions.max_hold_bars and quotes_ok:
-                # Time stop: dump the remainder at the visible instant-sell
-                # benchmark. Booking the loss frees the slot; an unsold position
-                # is not a flat position, it is a loss you declined to book.
-                tax = float(ge_tax(dump_at[t], exempt)) * units
-                pnl = units * dump_at[t] - tax - cost_basis
-                res.realised_gp += pnl
-                res.tax_paid += tax
-                res.units_sold += units
-                res.round_trips += 1
-                res.stopped_out += 1
-                res.hold_bars_total += held
-                equity += pnl
-                if equity > res.last_trip_equity:
-                    res.winning_trips += 1
-                res.last_trip_equity = equity
-                state, units, cost_basis = "IDLE", 0.0, 0.0
+            elif dumping and quotes_ok:
+                # Time stop: give the offer up and sell into the instant-sell benchmark, bar after bar, as
+                # fast as our share of that flow allows. Booking the loss frees the slot; an unsold position
+                # is not a flat position, it is a loss you declined to book. But a stop doesn't make buyers
+                # appear: stock nobody buys stays, and is marked to market at the end.
+                flow = lv[t] if np.isfinite(lv[t]) else 0.0
+                qty = float(min(units, np.floor(flow * assumptions.participation)))
+                if qty > 0:
+                    part = cost_basis * (qty / units)
+                    tax = float(ge_tax(dump_at[t], exempt)) * qty
+                    pnl = qty * dump_at[t] - tax - part
+                    units -= qty
+                    cost_basis -= part
+                    res.realised_gp += pnl
+                    res.tax_paid += tax
+                    res.units_sold += qty
+                    equity += pnl
+                if units <= 0:
+                    res.round_trips += 1
+                    res.stopped_out += 1
+                    res.hold_bars_total += held
+                    if equity > res.last_trip_equity:
+                        res.winning_trips += 1
+                    res.last_trip_equity = equity
+                    state, units, cost_basis = "IDLE", 0.0, 0.0
             elif (t - offer_placed) >= assumptions.offer_life_bars and quotes_ok:
                 # Nobody took it at that price. Cancel and re-post at the market.
                 offer_price, offer_placed = ask, t
@@ -298,9 +307,13 @@ def load_bars(conn, hours: int = 168, min_bars: int = 200) -> pd.DataFrame:
     for col in ("hi", "lo", "hv", "lv", "buy_limit"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
     df = current_panel_only(df)
-    counts = df.groupby("item_id")["interval_start"].transform("size")
-    return df[(counts >= min_bars) & df["buy_limit"].notna() & (df["buy_limit"] > 0)
-              & ~df["name"].isin(NOT_RESELLABLE)]
+    return busy_enough(df[df["buy_limit"].notna() & (df["buy_limit"] > 0)
+                          & ~df["name"].isin(NOT_RESELLABLE)], min_bars)
+
+
+def busy_enough(bars: pd.DataFrame, min_bars: int) -> pd.DataFrame:
+    """The bars of items that have at least `min_bars` of them."""
+    return bars[bars.groupby("item_id")["item_id"].transform("size") >= min_bars]
 
 
 def on_the_clock(bars: pd.DataFrame, first=None, last=None) -> pd.DataFrame:
