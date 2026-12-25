@@ -14,7 +14,7 @@ import logging
 import psycopg
 
 from ge500.api.client import WikiClient
-from ge500.ingest.common import RowParseError, ensure_items_exist, opt_number, parse_item_id
+from ge500.ingest.common import RowParseError, ensure_items_exist, parse_item_id, price
 from ge500.ingest.runs import IngestRun
 from ge500.ingest.timestamps import from_unix, utc_now
 
@@ -33,7 +33,7 @@ def ingest_latest(conn: psycopg.Connection, client: WikiClient) -> IngestRun:
                 if not isinstance(obj, dict):
                     raise RowParseError(f"entry for {key!r} is not an object")
                 item_id = parse_item_id(key)
-                high, low = opt_number(obj, "high"), opt_number(obj, "low")
+                high, low = price(obj, "high"), price(obj, "low")
                 high_time = obj.get("highTime")
                 low_time = obj.get("lowTime")
                 parsed[item_id] = (

@@ -4,14 +4,15 @@ is the primary key and re-ingestion inserts nothing new."""
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import psycopg
 
 from ge500.api.client import IntervalPrices, WikiClient
-from ge500.ingest.common import RowParseError, ensure_items_exist, opt_number, parse_item_id, volume
+from ge500.ingest.common import RowParseError, ensure_items_exist, parse_item_id, price, volume
 from ge500.ingest.raw import store_raw
 from ge500.ingest.runs import IngestRun
+from ge500.ingest.timestamps import utc_now
 
 log = logging.getLogger(__name__)
 
@@ -20,6 +21,9 @@ TABLES = {
     "/1h": ("price_observations_hourly", "ingest_hourly"),
     "/24h": ("price_observations_daily", "ingest_daily"),
 }
+LENGTH = {"/5m": timedelta(minutes=5), "/1h": timedelta(hours=1), "/24h": timedelta(days=1)}
+# An answer without a single item can be the source running late. After this long it's taken as final.
+EMPTY_IS_FINAL_AFTER = timedelta(hours=6)
 
 
 def _parse_rows(resp: IntervalPrices) -> tuple[list[tuple], list[str]]:
@@ -31,8 +35,8 @@ def _parse_rows(resp: IntervalPrices) -> tuple[list[tuple], list[str]]:
             rows.append((
                 parse_item_id(key),
                 resp.interval_start,
-                opt_number(obj, "avgHighPrice"),
-                opt_number(obj, "avgLowPrice"),
+                price(obj, "avgHighPrice"),
+                price(obj, "avgLowPrice"),
                 volume(obj, "highPriceVolume"),
                 volume(obj, "lowPriceVolume"),
             ))
@@ -49,6 +53,8 @@ def ingest_interval(
     provenance: str = "observed",
 ) -> IngestRun:
     table, job_name = TABLES[endpoint]
+    if interval_start + LENGTH[endpoint] > utc_now():
+        raise ValueError(f"{endpoint} {interval_start} isn't over yet; its averages would be stored half done")
     with IngestRun(conn, job_name, endpoint=endpoint, target_interval=interval_start) as run:
         # Resolve the method by name rather than building a dict of all three:
         # a dict literal evaluates every attribute, so an hourly ingest would
@@ -56,6 +62,14 @@ def ingest_interval(
         fetch = getattr(client, {"/5m": "five_min", "/1h": "hour", "/24h": "day"}[endpoint])
         resp = fetch(interval_start)
         run.rows_received = len(resp.data)
+        # Another interval than the one asked for is kept under its own label. The run then says which one it
+        # fetched, so that the one asked for still counts as missing.
+        run.target_interval = resp.interval_start
+        if resp.interval_start + LENGTH[endpoint] > utc_now():
+            raise ValueError(f"{endpoint} answered with {resp.interval_start}, which isn't over yet")
+        if not resp.data and utc_now() - interval_start > LENGTH[endpoint] + EMPTY_IS_FINAL_AFTER:
+            log.warning("%s: the source has nothing for %s; not asking again", endpoint, interval_start)
+            return run
 
         rows, bad = _parse_rows(resp)
         if bad:

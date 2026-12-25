@@ -34,9 +34,9 @@ class Config:
         """User-Agent per wiki API policy: describe the app and give a contact."""
         from ge500 import __version__
 
-        if not self.contact:
+        if not self.contact or self.contact.lower().endswith(("example.com", "example.org")):
             raise ConfigError(
-                "GE500_CONTACT is not set. The wiki prices API requires a descriptive "
+                "GE500_CONTACT is not set, or still the example. The wiki prices API requires a descriptive "
                 "User-Agent with a contact mechanism; set GE500_CONTACT in .env "
                 "(email, Discord handle, or project URL) before ingesting."
             )

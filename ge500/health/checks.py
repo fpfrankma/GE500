@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 import psycopg
 
-from ge500.ingest.timestamps import (day_range, hour_range, prev_completed_day, prev_completed_hour,
+from ge500.ingest.timestamps import (day_range, floor_hour, hour_range, prev_completed_day, prev_completed_hour,
                                      utc_now)
 from ge500.jobs import HEAL_WINDOW_DAYS, HEAL_WINDOW_HOURS
 from ge500.source_panels import PANELS, TRANSITION, panel_of_day
@@ -87,7 +87,7 @@ def run_checks(conn: psycopg.Connection, now: datetime | None = None) -> list[Ch
                        WHERE provenance = 'observed'""")
     first_observed = row[0]
     if first_observed is not None:
-        window_start = max(first_observed, now - timedelta(days=7))
+        window_start = max(first_observed, floor_hour(now) - timedelta(days=7))
         expected_hours = set(hour_range(window_start, prev_completed_hour(now)))
         cur.execute(
             """SELECT DISTINCT interval_start FROM price_observations_hourly
@@ -126,9 +126,15 @@ def run_checks(conn: psycopg.Connection, now: datetime | None = None) -> list[Ch
     results.append(CheckResult(
         "daily_freshness",
         latest_day is not None and (now - latest_day) < timedelta(hours=50),
-        False,
+        latest_day is not None and (now - latest_day) > timedelta(days=4),      # the index stands still by then
         "no daily observations yet" if latest_day is None
         else f"latest daily window opens {latest_day:%Y-%m-%d}"))
+
+    (level_day,) = _one(cur, "SELECT max(date) FROM index_values")
+    if level_day is not None:
+        behind = (now.date() - level_day).days
+        results.append(CheckResult("index_freshness", behind <= 2, behind > 4,
+                                   f"index published up to {level_day:%Y-%m-%d}"))
 
     # Days without a single row in the last half year, since collection began. The collector goes back
     # HEAL_WINDOW_DAYS by itself. Asked day by day, because the index answers that and a DISTINCT reads it all.
@@ -164,12 +170,14 @@ def run_checks(conn: psycopg.Connection, now: datetime | None = None) -> list[Ch
     (failures,) = _one(cur, """SELECT count(*) FROM pipeline_runs
                                WHERE status = 'failure' AND started_at > %s""",
                        (now - timedelta(hours=24),))
-    (crashed,) = _one(cur, """SELECT count(*) FROM pipeline_runs
-                              WHERE status = 'running' AND started_at < %s""",
-                      (now - timedelta(hours=3),))
+    # A run that never ended was cut off. Old ones stay in the table, but are no news after a week.
+    (crashed, newest_crash) = _one(cur, """SELECT count(*), max(started_at) FROM pipeline_runs
+                                           WHERE status = 'running' AND started_at < %s AND started_at > %s""",
+                                   (now - timedelta(hours=3), now - timedelta(days=7)))
     results.append(CheckResult(
         "pipeline_runs", failures == 0 and crashed == 0, False,
-        f"{failures} failed run(s) in 24h, {crashed} stale 'running' row(s) (crashes)"))
+        f"{failures} failed run(s) in 24h, {crashed} cut off in the last 7 days"
+        + (f" (last {newest_crash:%Y-%m-%d %H:%M}Z)" if crashed else "")))
 
     # 10. source panel: which population the feed measures, and whether volume
     #     has shifted in a way no registered panel change explains.

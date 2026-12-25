@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from urllib.parse import urlparse
 
 import pytest
 from dotenv import load_dotenv
@@ -19,7 +18,9 @@ TEST_DB_URL = os.environ.get("GE500_TEST_DATABASE_URL")
 def _require_test_database(url: str) -> None:
     """db_conn drops and recreates the public schema, so it only ever runs
     against a database whose name says it is disposable."""
-    name = urlparse(url).path.lstrip("/")
+    from psycopg.conninfo import conninfo_to_dict
+
+    name = str(conninfo_to_dict(url).get("dbname") or "")       # as the server will be asked for it
     if not name.endswith("_test"):
         pytest.exit(f"GE500_TEST_DATABASE_URL must name a *_test database (got {name!r}); "
                     "the DB tests drop its public schema", returncode=2)
@@ -102,6 +103,7 @@ def db_conn():
     # UTC session, exactly as ge500.db.connect opens one: a test run must not
     # depend on the database server's or the machine's local timezone.
     conn = psycopg.connect(TEST_DB_URL, options="-c TimeZone=UTC")
+    assert conn.info.dbname.endswith("_test")
     with conn.cursor() as cur:
         cur.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
     conn.commit()

@@ -8,6 +8,10 @@ Every ingest is wrapped in an IngestRun:
   3. On any exception the data transaction is rolled back and the failure is
      recorded in a fresh transaction. A temporary API outage can therefore never
      leave partial price rows behind.
+
+The long backfills commit item by item or interval by interval inside one run, so
+that an interruption loses only the last one. They say so with commits_as_it_goes,
+and a failed run then records how many rows it had already stored.
 """
 
 from __future__ import annotations
@@ -27,11 +31,13 @@ class IngestRun:
         job_name: str,
         endpoint: str | None = None,
         target_interval: datetime | None = None,
+        commits_as_it_goes: bool = False,
     ):
         self.conn = conn
         self.job_name = job_name
         self.endpoint = endpoint
         self.target_interval = target_interval
+        self.commits_as_it_goes = commits_as_it_goes
         self.run_id: int | None = None
         self.rows_received = 0
         self.rows_inserted = 0
@@ -58,10 +64,12 @@ class IngestRun:
             with self.conn.cursor() as cur:
                 cur.execute(
                     """UPDATE pipeline_runs
-                       SET finished_at = now(), status = 'success',
-                           rows_received = %s, rows_inserted = %s, rows_skipped = %s, error = %s
+                       SET finished_at = clock_timestamp(), status = 'success',
+                           rows_received = %s, rows_inserted = %s, rows_skipped = %s, error = %s,
+                           target_interval = %s
                        WHERE run_id = %s""",
-                    (self.rows_received, self.rows_inserted, self.rows_skipped, note, self.run_id),
+                    (self.rows_received, self.rows_inserted, self.rows_skipped, note,
+                     self.target_interval, self.run_id),
                 )
             self.conn.commit()  # atomically commits ingest writes + success marker
             log.info(
@@ -77,11 +85,12 @@ class IngestRun:
             with self.conn.cursor() as cur:
                 cur.execute(
                     """UPDATE pipeline_runs
-                       SET finished_at = now(), status = 'failure',
-                           rows_received = %s, rows_inserted = 0, rows_skipped = 0,
+                       SET finished_at = clock_timestamp(), status = 'failure',
+                           rows_received = %s, rows_inserted = %s, rows_skipped = %s,
                            error = %s
                        WHERE run_id = %s""",
-                    (self.rows_received, f"{exc_type.__name__}: {exc}"[:2000], self.run_id),
+                    (self.rows_received, self.rows_inserted if self.commits_as_it_goes else 0,
+                     self.rows_skipped if self.commits_as_it_goes else 0, f"{exc_type.__name__}: {exc}"[:2000], self.run_id),
                 )
             self.conn.commit()
         except psycopg.Error:

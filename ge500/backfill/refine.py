@@ -33,7 +33,7 @@ from decimal import Decimal
 import psycopg
 
 from ge500.api.client import WikiApiError
-from ge500.ingest.common import RowParseError, opt_number, parse_item_id, volume
+from ge500.ingest.common import RowParseError, parse_item_id, price, volume
 from ge500.ingest.raw import store_raw
 from ge500.ingest.runs import IngestRun
 from ge500.ingest.timestamps import utc_now
@@ -101,7 +101,7 @@ def refine_interval(conn: psycopg.Connection, client, endpoint: str,
     for key, obj in resp.data.items():
         try:
             fresh[parse_item_id(key)] = (
-                opt_number(obj, "avgHighPrice"), opt_number(obj, "avgLowPrice"),
+                price(obj, "avgHighPrice"), price(obj, "avgLowPrice"),
                 volume(obj, "highPriceVolume"), volume(obj, "lowPriceVolume"))
         except (RowParseError, AttributeError):
             continue
@@ -160,7 +160,9 @@ def refine(conn: psycopg.Connection, client, endpoints: list[str],
                  targets[0] if targets else "-", targets[-1] if targets else "-")
         before = (totals.intervals, totals.rows_updated,
                   totals.rows_mismatched + totals.rows_missing_at_source)
-        with IngestRun(conn, f"refine_precision_{endpoint.strip('/')}", endpoint=endpoint) as run:
+        with IngestRun(conn, f"refine_precision_{endpoint.strip('/')}", endpoint=endpoint,
+                       commits_as_it_goes=True) as run:
+            errors = 0
             for n, interval in enumerate(targets):
                 if n:
                     sleep(sleep_seconds)  # politeness: never hammer the community API
@@ -168,16 +170,17 @@ def refine(conn: psycopg.Connection, client, endpoints: list[str],
                     refine_interval(conn, client, endpoint, interval, totals)
                 except WikiApiError as exc:
                     totals.errors += 1
+                    errors += 1
                     log.warning("refine %s %s failed: %s", endpoint, interval, exc)
                     conn.rollback()
-                    if totals.errors >= 10 and totals.errors > (n + 1) * 0.5:
+                    if errors >= 10 and errors > (n + 1) * 0.5:
                         raise
                     continue
                 conn.commit()  # per-interval commit: interruption loses one interval
+                run.rows_received = totals.intervals - before[0]
+                run.rows_inserted = totals.rows_updated - before[1]
+                run.rows_skipped = totals.rows_mismatched + totals.rows_missing_at_source - before[2]
                 if (n + 1) % 100 == 0:
                     log.info("refine %s: %d/%d intervals, %d rows updated", endpoint,
                              n + 1, len(targets), totals.rows_updated)
-            run.rows_received = totals.intervals - before[0]
-            run.rows_inserted = totals.rows_updated - before[1]
-            run.rows_skipped = totals.rows_mismatched + totals.rows_missing_at_source - before[2]
     return totals

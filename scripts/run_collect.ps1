@@ -4,5 +4,7 @@
 # /latest, and fills any missing daily windows. Safe to run manually anytime.
 $ErrorActionPreference = "Continue"
 $project = Split-Path -Parent $PSScriptRoot
-& "$project\.venv\Scripts\python.exe" -m ge500 run collect
+$py = "$project\.venv\Scripts\python.exe"
+if (-not (Test-Path $py)) { Write-Error "no Python environment at $py"; exit 1 }
+& $py -m ge500 run collect
 exit $LASTEXITCODE

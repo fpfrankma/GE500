@@ -21,8 +21,9 @@ from datetime import datetime, timezone
 import psycopg
 import requests
 
-from ge500.api.client import MalformedResponseError, WikiApiError
+from ge500.api.client import RETRYABLE_ERRORS, MalformedResponseError, WikiApiError
 from ge500.config import Config
+from ge500.ingest.common import price, volume
 from ge500.ingest.runs import IngestRun
 
 log = logging.getLogger(__name__)
@@ -36,7 +37,7 @@ def fetch_item(config: Config, session: requests.Session, item_id: int) -> list[
             time.sleep(config.backoff_base * (2 ** (attempt - 1)))
         try:
             resp = session.get(BASE, params={"id": item_id}, timeout=config.http_timeout)
-        except (requests.Timeout, requests.ConnectionError) as exc:
+        except RETRYABLE_ERRORS as exc:
             last = exc
             continue
         if resp.status_code in (429, 500, 502, 503, 504):
@@ -87,7 +88,8 @@ def backfill_weirdgloop(
         targets = targets[:limit]
     log.info("weirdgloop backfill: %d item(s), %.1fs pacing", len(targets), sleep_seconds)
 
-    with IngestRun(conn, "backfill_weirdgloop", endpoint="weirdgloop:/exchange/history/osrs/all") as run:
+    with IngestRun(conn, "backfill_weirdgloop", endpoint="weirdgloop:/exchange/history/osrs/all",
+                   commits_as_it_goes=True) as run:
         errors = 0
         for n, item_id in enumerate(targets):
             run.requests = n + 1
@@ -107,12 +109,11 @@ def backfill_weirdgloop(
                 try:
                     ts = int(p["timestamp"]) / 1000.0
                     d = datetime.fromtimestamp(ts, tz=timezone.utc).date()
-                    price = p["price"]
-                    if not isinstance(price, (int, float)):
-                        raise ValueError("non-numeric price")
-                    vol = p.get("volume")
-                    rows.append((item_id, d, price, int(vol) if vol is not None else None))
-                except (KeyError, TypeError, ValueError):
+                    value = price(p, "price")
+                    if value is None:
+                        raise ValueError("no price")
+                    rows.append((item_id, d, value, volume(p, "volume") if p.get("volume") is not None else None))
+                except (KeyError, TypeError, ValueError, OverflowError, OSError):
                     bad += 1
             run.rows_received += len(points)
             with conn.cursor() as cur:

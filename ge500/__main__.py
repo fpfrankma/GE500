@@ -34,13 +34,16 @@ log = logging.getLogger("ge500")
 def _parse_interval(value: str | None, kind: str) -> datetime | None:
     if value is None:
         return None
-    dt = datetime.fromisoformat(value)
+    try:
+        dt = datetime.fromisoformat(value)
+    except ValueError:
+        raise SystemExit(f"--interval is not a date and time: {value}") from None
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     dt = dt.astimezone(timezone.utc)
-    from ge500.ingest.timestamps import floor_day, floor_hour
+    from ge500.ingest.timestamps import floor_5m, floor_day, floor_hour
 
-    floored = floor_hour(dt) if kind == "hourly" else floor_day(dt)
+    floored = {"5-minute": floor_5m, "hourly": floor_hour, "daily": floor_day}[kind](dt)
     if floored != dt:
         raise SystemExit(f"--interval must be a {kind} boundary in UTC (got {value})")
     return dt
@@ -138,6 +141,8 @@ def main(argv: list[str] | None = None) -> int:
             from ge500.ingest.mapping import ingest_mapping
             from ge500.ingest.timestamps import prev_completed_day, prev_completed_hour
 
+            if args.interval and args.what in ("mapping", "latest"):
+                raise SystemExit(f"ingest {args.what} has no --interval: the source only serves the present")
             client = WikiClient(config)
             with db.connect(config.require_database()) as conn:
                 if args.what == "mapping":
@@ -147,7 +152,8 @@ def main(argv: list[str] | None = None) -> int:
                 elif args.what == "fivemin":
                     from ge500.ingest.timestamps import prev_completed_5m
 
-                    run = ingest_interval(conn, client, "/5m", prev_completed_5m())
+                    interval = _parse_interval(args.interval, "5-minute") or prev_completed_5m()
+                    run = ingest_interval(conn, client, "/5m", interval)
                 elif args.what == "hourly":
                     interval = _parse_interval(args.interval, "hourly") or prev_completed_hour()
                     run = ingest_interval(conn, client, "/1h", interval)

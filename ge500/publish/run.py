@@ -52,8 +52,9 @@ def publish_all(conn: psycopg.Connection) -> dict:
         run.rows_received = totals["values"]
         run.rows_inserted = sum(v for k, v in totals.items() if k != "indices")
 
-    report_mod.generate_all(conn)
-    conn.commit()
+    # A run of its own: the tables above are already public, and a report that fails should show as a failure
+    with IngestRun(conn, "publish_reports") as run:
+        run.rows_inserted = report_mod.generate_all(conn)
     log.info("published: %s", totals)
     return totals
 

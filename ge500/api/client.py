@@ -54,6 +54,9 @@ from ge500.ingest.timestamps import from_unix, to_unix
 log = logging.getLogger(__name__)
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+# Including a connection that drops while the body is being read.
+RETRYABLE_ERRORS = (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError,
+                    requests.exceptions.ContentDecodingError)
 
 
 class WikiApiError(Exception):
@@ -100,7 +103,7 @@ class WikiClient:
                 self._sleep(delay)
             try:
                 resp = self._session.get(url, params=params, timeout=self._config.http_timeout)
-            except (requests.Timeout, requests.ConnectionError) as exc:
+            except RETRYABLE_ERRORS as exc:
                 last_error = exc
                 continue
             if resp.status_code in RETRYABLE_STATUS:

@@ -23,7 +23,7 @@ from datetime import timedelta
 import psycopg
 
 from ge500.api.client import MalformedResponseError, WikiApiError, WikiClient
-from ge500.ingest.common import RowParseError, opt_number, volume
+from ge500.ingest.common import RowParseError, price, volume
 from ge500.ingest.runs import IngestRun
 from ge500.ingest.timestamps import from_unix, utc_now
 
@@ -105,7 +105,7 @@ def backfill_timeseries(
 
     log.info("backfill %s: %d item(s) to fetch, %.1fs between requests", timestep, len(targets), sleep_seconds)
 
-    with IngestRun(conn, f"backfill_timeseries_{timestep}", endpoint="/timeseries") as run:
+    with IngestRun(conn, f"backfill_timeseries_{timestep}", endpoint="/timeseries", commits_as_it_goes=True) as run:
         errors = 0
         for n, item_id in enumerate(targets):
             run.requests = n + 1
@@ -138,8 +138,8 @@ def backfill_timeseries(
                     rows.append((
                         item_id,
                         from_unix(point["timestamp"]),
-                        opt_number(point, "avgHighPrice"),
-                        opt_number(point, "avgLowPrice"),
+                        price(point, "avgHighPrice"),
+                        price(point, "avgLowPrice"),
                         volume(point, "highPriceVolume"),
                         volume(point, "lowPriceVolume"),
                     ))
