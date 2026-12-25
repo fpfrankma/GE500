@@ -9,7 +9,7 @@ from typing import Any
 # and auditable; nothing downstream may adjust them per story.
 SCORE_WEIGHTS: dict[str, float] = {
     "magnitude": 0.20,        # how large is the move
-    "rarity": 0.15,           # how unusual against its own history
+    "rarity": 0.15,           # how unusual; an editorial judgement for most stories, not a measurement
     "breadth": 0.10,          # did many items participate
     "persistence": 0.10,      # did it last
     "importance": 0.15,       # does the affected sector/item matter economically

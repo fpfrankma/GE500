@@ -59,6 +59,8 @@ def load_matrices(conn: psycopg.Connection, start: pd.Timestamp | None = None,
         """SELECT item_id, date, price, volume FROM daily_prices_weirdgloop
            WHERE (%(s)s::date IS NULL OR date >= %(s)s)""",
         conn, params={"s": None if start is None else start.date()})
+    if df.empty:
+        raise RuntimeError("daily_prices_weirdgloop is empty: run `python -m ge500 backfill weirdgloop` first")
     df["price"] = pd.to_numeric(df["price"], errors="coerce")
     df["volume"] = pd.to_numeric(df["volume"], errors="coerce")
     if exclude:

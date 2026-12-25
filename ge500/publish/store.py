@@ -66,12 +66,16 @@ def write_values(conn: psycopg.Connection, ds: Datasets, idx: PublishedIndex,
     rets = values.pct_change()
     metrics = idx.metrics.reindex(values.index) if idx.metrics is not None else None
 
+    # Where two histories meet on the junction day, its level and return still come from the older one
+    wiki_from = idx.junction
+    if wiki_from is not None and values.index[0] < wiki_from:
+        wiki_from += pd.Timedelta(days=1)
     rows = []
     for date, value in values.items():
         if idx.forced_tier:
             tier, source = idx.forced_tier, "weirdgloop"
         else:
-            tier, source = ds.provenance_of(date, idx.junction)
+            tier, source = ds.provenance_of(date, wiki_from)
         m = metrics.loc[date] if metrics is not None and date in metrics.index else None
         rows.append((
             index_id, date.date(), _clean(value), _clean(rets.get(date)),
@@ -122,7 +126,10 @@ def write_contributions(conn: psycopg.Connection, ds: Datasets, idx: PublishedIn
         return 0
     window = w.index[-CONTRIBUTION_DAYS:]
     contrib = idx.recent.contributions.loc[window]
-    weights = w.loc[window]
+    # The weight each one went into the day with, so that weight times return is the contribution. The engine's
+    # weights are those after the day's move; what they were before follows from the contribution itself.
+    growth = (idx.recent.values / idx.recent.values.shift(1)).loc[window]
+    weights = w.loc[window].mul(growth, axis=0) - contrib
 
     rows = []
     for date in window:
@@ -301,8 +308,11 @@ def write_macro(conn: psycopg.Connection, ds: Datasets) -> int:
     daily = ds.wiki_tv.sum(axis=1, min_count=1)
     activity = panel_rolling_mean(daily, window=7, min_periods=4)
     panels = dict(zip(daily.index, day_panels(daily.index)))
+    labels = {date: ds.provenance_of(date, ds.wiki_start) for date in daily.index}
     for date, value in activity.items():
-        tier, source = ds.provenance_of(date, ds.wiki_start)
+        # A mean is only observed when every day in it was
+        week = [d for d in daily.loc[date - pd.Timedelta(days=6):date].dropna().index if panels[d] == panels[date]]
+        tier, source = next((labels[d] for d in week if labels[d][0] != "OBSERVED"), labels[date])
         rows.append(("ACTIVITY_GP_7D", date.date(), float(value), tier, source, panels[date]))
 
     with conn.cursor() as cur:

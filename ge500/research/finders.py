@@ -355,9 +355,12 @@ def find_extremes(d: ResearchData) -> list[Story]:
     return stories
 
 
+BREADTH_TILT = 0.08     # how far from half the share of rising items has to be to count as a majority
+
+
 def find_breadth_divergences(d: ResearchData) -> list[Story]:
     ge = d.series("GE500")
-    div = M.breadth_divergences(ge, d.breadth, min_gap=0.08)
+    div = M.breadth_divergences(ge, d.breadth, min_gap=BREADTH_TILT)
     if div.empty:
         return []
     div = div.sort_values("gap", ascending=False)
@@ -372,8 +375,8 @@ def find_breadth_divergences(d: ResearchData) -> list[Story]:
         slug="breadth-divergence-days",
         category="divergence",
         title_concept="The days the GE500 lied to you",
-        summary=(f"On {date.date()} GE500 moved {_pct(top['index_return'], 2)} while only "
-                 f"{top['pct_up'] * 100:.0f}% of the {int(top['n'])} comparable "
+        summary=(f"On {date.date()} GE500 moved {_pct(top['index_return'], 2)} while "
+                 f"{'only ' if top['pct_up'] < 0.5 else ''}{top['pct_up'] * 100:.0f}% of the {int(top['n'])} comparable "
                  f"constituents advanced. There are {len(div)} such disagreement days in "
                  f"the {len(d.breadth)} days where breadth is measurable."),
         why_interesting=("A cap-weighted index can move one way while most of the market "
@@ -387,7 +390,7 @@ def find_breadth_divergences(d: ResearchData) -> list[Story]:
             "worst_day_items": int(top["n"]),
             "divergence_days": len(div),
             "breadth_days_available": len(d.breadth),
-            "threshold": "index direction disagrees with the majority by at least 12 points",
+            "threshold": f"the index goes against at least {50 + BREADTH_TILT * 100:.0f}% of the items",
             "top_days": [
                 {"date": str(i.date()), "index_return": float(r["index_return"]),
                  "pct_up": float(r["pct_up"])}

@@ -46,7 +46,7 @@ flowchart LR
 | Layer | Where | What it guarantees |
 |---|---|---|
 | Collection | `ge500/api`, `ge500/ingest`, `ge500/jobs.py` | Contact-bearing User-Agent (refuses to run without one), explicit interval timestamps, retry with backoff, 1 request/s pacing, a lockfile against overlapping runs. Re-ingesting an interval inserts nothing (`(item_id, interval_start)` keys). Unknown item ids become stub items instead of dropped rows. |
-| Storage | `sql/001`–`007` | Every observation row carries `provenance`. Raw responses are archived gzipped. Every run is recorded in `pipeline_runs`, crashes included. |
+| Storage | `sql/001`–`007` | Every row of the interval tables carries `provenance`; latest snapshots are always observed and Weirdgloop has a table of its own. Raw responses of the interval and mapping calls are archived gzipped, those of `/latest` and the long backfills are not. Every run is recorded in `pipeline_runs`, crashes included. |
 | Analytics | `ge500/analytics` | Deterministic, rebuildable `daily_price_stats` (trailing windows only). The index engine selects at T from data dated T−1 or earlier. |
 | Research | `ge500/research` | Findings come from deterministic code; a story's prose may only quote percentages present in its evidence (a regression test checks this on published data). |
 | Publish | `ge500/publish` | Index math runs once, in Python; the site reads finished tables and cannot drift from the methodology. |
@@ -115,8 +115,8 @@ range, which is how an unannounced change would surface. Evidence and rules:
 ±50% winsorization was rejected: it admitted only 78% of genuine repricing by
 day three and still let through 70% of the peak of bad prints. The index values
 constituents with a circuit breaker instead,
-`Pv[t] = Pv[t−1] · (1 + clip(P[t]/Pv[t−1] − 1, ±50%))`, which admits 100% of
-genuine repricing by day three and uses no future information. It is a speed
+`Pv[t] = Pv[t−1] · (1 + clip(P[t]/Pv[t−1] − 1, ±50%))`, which had admitted all of
+the typical (median) genuine repricing by day three and uses no future information. It is a speed
 limit, not a spike filter; bad prints are kept out by the eligibility volatility
 screen. Across the six candidate policies the index's final level differed by
 less than 0.2%. With the 2% cap the largest weight averaged 2.3% (weights drift
@@ -158,7 +158,8 @@ python -m ge500 analytics derive      # rebuild daily_price_stats
 python -m ge500 sectors classify      # 13-sector taxonomy + structural exclusions
 python -m ge500 publish run           # indices, constituents, breadth, snapshots, report
 
-cd web && npm ci && cp .env.local.example .env.local && npm run dev
+cd web && npm ci && cp .env.local.example .env.local   # then put your database password in .env.local
+npm run dev
 ```
 
 `python -m ge500 --help` lists every command, including `source report`
@@ -177,8 +178,9 @@ Collection is one idempotent command; run it at 7 minutes past every hour.
 - **Windows:** [`scripts/register_tasks.ps1`](scripts/register_tasks.ps1)
   registers user-level scheduled tasks for the same two jobs.
 
-Missed runs cost nothing inside the heal windows (72 hours hourly, 7 days
-daily). When `GE500_PG_BIN` and `GE500_PG_DATA` are set, `run collect` starts a
+Missed runs cost nothing inside the heal windows (24 hours for five-minute bars,
+72 hours hourly, 7 days daily). After a longer break, `backfill fivemin` and
+`backfill timeseries` load what is missing. When `GE500_PG_BIN` and `GE500_PG_DATA` are set, `run collect` starts a
 local PostgreSQL that is down.
 
 ## Tests and CI

@@ -360,7 +360,7 @@ The Bond went from **{e['start_gp']:,.0f} gp** to **{e['end_gp']:,.0f} gp**
 
 Priced in Bonds rather than gp, **{len(deflated) - len(e['indices_that_beat_the_bond'])}
 of {len(deflated)} published indices lost value**. A gp held since {bond.index[0].year}
-buys **{_pct(e['gp_value_vs_bond'])}** as much Bond as it did.
+buys **{1 + e['gp_value_vs_bond']:.0%}** as much Bond as it did.
 
 ---
 

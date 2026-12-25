@@ -220,9 +220,9 @@ export default async function MethodologyPage() {
           and destroying any sector-rotation signal.
         </p>
         <p>
-          Classification is produced by an ordered rule set over item names and in-game
-          examine text, overridden by explicit human review for the items that carry index
-          weight. Each label records how it was produced and whether a human confirmed it.
+          Classification is produced by an ordered rule set over item names, overridden by
+          explicit human review, which also reads the in-game examine text, for the items
+          that carry index weight. Each label records how it was produced and whether a human confirmed it.
           Items whose examine text does not genuinely establish an economic role are
           recorded as ambiguous rather than assigned a sector by guesswork.
         </p>

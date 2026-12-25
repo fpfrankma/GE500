@@ -7,8 +7,8 @@ equipment patterns: "Rune arrow" is ammunition, "Rune scimitar" is a melee
 weapon, and only ordering plus anchoring distinguishes them.
 
 Each rule is (pattern, sector, subindustry, confidence). Patterns are
-case-insensitive regexes matched against the item NAME unless the rule name
-starts with "examine:", in which case the examine text is used.
+case-insensitive regexes matched against the item NAME. The examine text is only
+used by people, for the reviewed overrides, and to recognise sets (exclusions.py).
 
 Confidence convention:
     0.95  unambiguous lexical signature (e.g. "... logs", "Grimy ...")

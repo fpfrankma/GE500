@@ -225,8 +225,8 @@ def build_headline(ds: Datasets) -> list[PublishedIndex]:
                         volume_gaps_unknown=True)
         idx.values, idx.junction = chain(hist.values, recent.values)
         hm, rm = _weights_metrics(hist), _weights_metrics(recent)
-        idx.metrics = pd.concat([hm.loc[hm.index < idx.junction],
-                                 rm.loc[rm.index >= idx.junction]]).sort_index()
+        idx.metrics = pd.concat([hm.loc[hm.index <= idx.junction],
+                                 rm.loc[rm.index > idx.junction]]).sort_index()
         idx.recent = recent
         out.append(idx)
         log.info("%s: %d values %s..%s, junction %s, latest %.2f",
@@ -265,8 +265,8 @@ def build_sectors(ds: Datasets) -> list[PublishedIndex]:
                             volume_gaps_unknown=True)
             idx.values, idx.junction = chain(hist.values, recent.values)
             hm, rm = _weights_metrics(hist), _weights_metrics(recent)
-            idx.metrics = pd.concat([hm.loc[hm.index < idx.junction],
-                                     rm.loc[rm.index >= idx.junction]]).sort_index()
+            idx.metrics = pd.concat([hm.loc[hm.index <= idx.junction],
+                                     rm.loc[rm.index > idx.junction]]).sort_index()
         except ValueError as exc:
             log.warning("sector %s has no long history (%s); publishing wiki window only",
                         sector, exc)

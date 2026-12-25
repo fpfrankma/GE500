@@ -201,8 +201,8 @@ large majority of traded value, which would make GE500 and that sector the same
 series and destroy any sector-rotation signal.
 
 Classification is produced by an ordered, first-match-wins rule set over item
-name and examine text, overridden by explicit human review for the items that
-carry index weight. Each label stores its method, confidence and review status,
+names, overridden by explicit human review, which also reads the examine text,
+for the items that carry index weight. Each label stores its method, confidence and review status,
 and items whose examine text genuinely does not establish an economic role are
 recorded as ambiguous rather than assigned a sector by guesswork.
 

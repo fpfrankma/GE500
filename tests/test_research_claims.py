@@ -277,3 +277,19 @@ def test_the_nex_week_is_measured_the_same_way_everywhere(calendar):
     assert week == pytest.approx(s.loc["2022-01-11"] / s.loc["2022-01-04"] - 1)
     assert set(EQUIPMENT_SECTORS) <= set(d.values.columns) and d.gear().iloc[0] == 1.0
     assert packets_deep._nex_text({}) == ""
+
+
+@pytest.mark.parametrize("move,up,said", [(0.05, 0.1, "while only 10%"), (-0.05, 0.9, "while 90%")])
+def test_the_breadth_story_says_only_when_it_is_few(move, up, said, calendar):
+    d = market()
+    day = DAYS[-100]
+    d.values.loc[day, "GE500"] = d.values.loc[DAYS[-101], "GE500"] * (1 + move)
+    d.breadth.loc[day, "pct_up"] = up
+    (story,) = finders.find_breadth_divergences(d)
+    assert said in story.summary and "at least 58%" in story.evidence["threshold"]
+
+
+def test_what_a_coin_still_buys(calendar, tmp_path):
+    story, text = brief("bond-financial-analysis", market(), tmp_path)
+    left = 1 + story.evidence["gp_value_vs_bond"]
+    assert 0 < left < 1 and f"buys **{left:.0%}** as much Bond" in text

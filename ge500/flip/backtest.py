@@ -293,8 +293,9 @@ def backtest_item(bars: pd.DataFrame, item_id: int, name: str, buy_limit: float,
     return res
 
 
-def load_bars(conn, hours: int = 168, min_bars: int = 200) -> pd.DataFrame:
-    """5-minute bars for every item with enough history to simulate."""
+def load_bars(conn, hours: int = 168, min_bars: int | None = None) -> pd.DataFrame:
+    """5-minute bars for every item with enough history to simulate: 200 of them, or half of a shorter window."""
+    min_bars = min(200, hours * 12 // 2) if min_bars is None else min_bars
     df = pd.read_sql(
         """SELECT o.item_id, o.interval_start, o.avg_high_price AS hi,
                   o.avg_low_price AS lo, o.high_price_volume AS hv,

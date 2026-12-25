@@ -70,7 +70,7 @@ def cmd_backtest(conn, args) -> int:
     print(f"assumptions: {a.describe()}")
     res = BT.run(conn, hours=args.hours, assumptions=a)
     if res.empty:
-        print("no 5-minute bars in that window")
+        print("no item has enough 5-minute bars in that window")
         return 1
     cols = ["name", "gp_per_hour", "total_gp", "realised_gp", "unrealised_gp",
             "round_trips", "win_rate", "capital_required", "return_on_capital"]
@@ -88,7 +88,7 @@ def cmd_basket(conn, args) -> int:
     a = FillAssumptions(participation=args.participation)
     res = BT.run(conn, hours=args.hours, assumptions=a)
     if res.empty:
-        print("no 5-minute bars in that window")
+        print("no item has enough 5-minute bars in that window")
         return 1
     alloc = PF.allocate(res, capital=args.capital, slots=args.slots)
     if alloc.items.empty:
@@ -107,8 +107,8 @@ def cmd_basket(conn, args) -> int:
     curve["gp_per_hour"] = curve["gp_per_hour"].map(_fmt_gp)
     curve["gp_per_day"] = curve["gp_per_day"].map(_fmt_gp)
     print(curve[["capital", "items", "gp_per_hour", "gp_per_day"]].to_string(index=False))
-    print("\nWhen that column stops rising, more gold buys you nothing: the "
-          "binding constraints are offer slots and four-hour buy limits.")
+    print("\nWhen that column stops rising, more gold buys you nothing at these rates. Each item's rate is the one "
+          "it had with unlimited gold, held back by its buy limit or by our share of the trade.")
     return 0
 
 
@@ -125,7 +125,7 @@ def cmd_validate(conn, args) -> int:
     """
     bars = BT.load_bars(conn, hours=args.hours, min_bars=1)
     if bars.empty:
-        print("no 5-minute bars in that window")
+        print("no item has enough 5-minute bars in that window")
         return 1
     bars["interval_start"] = pd.to_datetime(bars["interval_start"], utc=True)
     lo, hi = bars["interval_start"].min(), bars["interval_start"].max()

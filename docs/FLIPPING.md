@@ -20,8 +20,8 @@ extrapolated from a single good trade.
 
 ## The short version
 
-**Flipping profit is bounded by Grand Exchange offer slots and four-hour buy
-limits, not by your bankroll.** Eight slots picked on the first half of a week
+**Flipping profit is bounded by Grand Exchange offer slots, four-hour buy limits
+and how much others trade, not by your bankroll.** Eight slots picked on the first half of a week
 earned about **107k gp per hour** in the second half, at 10% of the observed
 trade and re-quoting around the clock. More gold does not raise it. The basket
 below was picked and measured on the same 48 hours, so it is a little kinder:
@@ -36,8 +36,8 @@ capital  items gp_per_hour gp_per_day
   50.00B     8      116.0k       2.8M
 ```
 
-The eight slots have use for about **3.1M gp**. Past that, every item in them is
-already buying its full four-hour limit.
+The eight slots have use for about **3.1M gp**. Past that, every item in them
+already trades as much as its four-hour limit, or our share of its trade, allows.
 
 **What fills those slots is one coin of margin.** Ancient essence at 12 and 13,
 the elemental runes at 5 and 6, pure essence and feathers at 2 and 3. A sale
@@ -283,8 +283,8 @@ asserts what an item "should" be worth.
 python -m ge500 flip screen                  quoted vs persistent vs backtested
 python -m ge500 flip backtest --hours 48     per-item market-making simulation
 python -m ge500 flip basket --capital 30e6   which eight slots to work
-python -m ge500 flip validate                walk-forward: pick on A, score on B
-python -m ge500 flip swing                   daily position trading by execution model
+python -m ge500 flip validate --hours 168    walk-forward: pick on A, score on B
+python -m ge500 flip swing --capital 100e6   daily position trading by execution model
 ```
 
 ## Honest limitations

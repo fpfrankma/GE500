@@ -69,20 +69,6 @@ def calendar_year_returns(series: pd.Series) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def rolling_extreme_rank(series: pd.Series, value: float, window_days: int) -> float:
-    """Percentile of `value` among all non-overlapping-ish windows of the same
-    length in the series' own history. Used for the rarity score."""
-    s = series.dropna()
-    if len(s) < window_days * 2:
-        return 50.0
-    changes = (s / s.shift(window_days) - 1.0).dropna()
-    if changes.empty:
-        return 50.0
-    if value >= 0:
-        return float((changes <= value).mean() * 100)
-    return float((changes >= value).mean() * 100)
-
-
 def divergence_series(a: pd.Series, b: pd.Series) -> pd.Series:
     """Daily return difference between two indices on shared dates."""
     ra, rb = a.pct_change(), b.pct_change()

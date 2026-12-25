@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+import numpy as np
 import pandas as pd
 import pytest
 
+from ge500.analytics.index_engine import IndexConfig, simulate
+
 from ge500.publish.series import Datasets
 from ge500.publish.run import published_until
-from ge500.publish.store import drop_other_indices, write_macro
+from ge500.publish.store import drop_other_indices, write_contributions, write_macro, write_values
 
 pytestmark = pytest.mark.db
 
@@ -143,3 +148,51 @@ def test_an_older_report_uses_the_figures_of_its_own_day(db_conn):
     assert [(g["name"], g["ret_1d"]) for g in facts["gainers"]] == [("Coal", 0.03), ("Iron ore", -0.03)]
     assert facts["top_contributors"][0]["ret_1d"] == 0.03
     assert {a["traded_value"] for a in facts["most_active"]} == {1000.0}
+
+
+def test_a_week_with_a_rebuilt_day_in_it_is_not_observed(db_conn):
+    class Backfilled(FakeDatasets):
+        non_observed_dates = {pd.Timestamp("2026-09-02")}
+    write_macro(db_conn, Backfilled())
+    with db_conn.cursor() as cur:
+        cur.execute("SELECT date::text, provenance FROM macro_series WHERE code = 'ACTIVITY_GP_7D' ORDER BY date")
+        tiers = dict(cur.fetchall())
+    assert tiers["2026-09-08"] == "RECONSTRUCTED" and tiers["2026-09-09"] == "OBSERVED"
+
+
+def _index(conn) -> int:
+    with conn.cursor() as cur:
+        cur.executemany("INSERT INTO items (item_id, name) VALUES (%s, %s)", [(i, f"item {i}") for i in range(1, 9)])
+        cur.execute("""INSERT INTO indices (code, name, kind, methodology_version, config_json)
+                       VALUES ('GE500', 'GE500', 'headline', 'test', '{}') RETURNING index_id""")
+        return cur.fetchone()[0]
+
+
+def test_weight_times_return_is_the_contribution(db_conn):
+    days = pd.date_range("2025-01-01", periods=300, freq="D")
+    rng = np.random.default_rng(4)
+    price = pd.DataFrame(1000 * np.exp(rng.normal(0, 0.02, (300, 8)).cumsum(axis=0)), index=days, columns=range(1, 9))
+    value = pd.DataFrame(1e9, index=days, columns=price.columns) * np.arange(1, 9)
+    run = simulate(IndexConfig(name="t", universe_size=5, cap=0.5), price, value, start=days[70])
+    index_id = _index(db_conn)
+    assert write_contributions(db_conn, None, SimpleNamespace(recent=run), index_id) > 0
+    with db_conn.cursor() as cur:
+        cur.execute("SELECT date, item_id, weight::float8, contribution::float8 FROM index_contributions")
+        rows = pd.DataFrame(cur.fetchall(), columns=["date", "item", "weight", "contribution"])
+    returns = price.pct_change()
+    expected = [returns.at[pd.Timestamp(r.date), r.item] * r.weight for r in rows.itertuples()]
+    assert np.allclose(rows["contribution"], expected, atol=1e-9)
+    assert np.allclose(rows.groupby("date")["weight"].sum(), 1.0)
+
+
+@pytest.mark.parametrize("at,older", [(2, 3), (0, 0)])      # 0: there is no older history
+def test_the_junction_day_belongs_to_the_older_history(db_conn, at, older):
+    days = pd.date_range("2025-11-24", periods=5, freq="D")
+    index_id = _index(db_conn)
+    idx = SimpleNamespace(values=pd.Series(100.0, index=days), metrics=None, junction=days[at], code="GE500", forced_tier=None)
+    ds = SimpleNamespace(observed_start=pd.Timestamp("2026-09-01"))
+    ds.provenance_of = lambda date, junction: Datasets.provenance_of(ds, date, junction)
+    write_values(db_conn, ds, idx, index_id)
+    with db_conn.cursor() as cur:
+        cur.execute("SELECT source FROM index_values ORDER BY date")
+        assert [r[0] for r in cur.fetchall()] == ["weirdgloop"] * older + ["wiki_timeseries"] * (5 - older)

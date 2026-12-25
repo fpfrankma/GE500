@@ -1,7 +1,8 @@
 """Measure what the 2026-09-30 source switch did to the data.
 
-Deterministic: every number in docs/SOURCE_SWITCH_2026-09-30.md comes from this
-module (`python -m ge500 source report`), re-runnable as the Jagex panel grows.
+Deterministic: the comparison of the two panels in docs/SOURCE_SWITCH_2026-09-30.md
+comes from this module (`python -m ge500 source report`), re-runnable as the Jagex
+panel grows. The note says where its other numbers come from.
 All day boundaries are UTC.
 
 Comparison windows: the last PRE_DAYS full RuneLite days before the switch vs
@@ -12,6 +13,7 @@ so a single noisy day cannot drive a conclusion.
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
@@ -19,13 +21,15 @@ import pandas as pd
 import psycopg
 
 from ge500.config import PROJECT_ROOT
-from ge500.source_panels import JAGEX, RUNELITE, day_panels
+from ge500.source_panels import JAGEX, PANELS, RUNELITE, day_panels
 
 log = logging.getLogger(__name__)
 
 OUT = PROJECT_ROOT / "output" / "source_switch"
 PRE_DAYS = 28
 MIN_PRE_DAYS, MIN_POST_DAYS = 20, 10
+# Counted back from the switch, not from today, or the days before it would drop out one by one
+LOADED_FROM = next(p.starts_at for p in PANELS if p.code == JAGEX) - timedelta(days=170)
 LIQ_EDGES = [0, 1e6, 1e7, 1e8, 1e9, np.inf]
 LIQ_LABELS = ["<1M", "1M-10M", "10M-100M", "100M-1B", ">1B"]
 
@@ -36,8 +40,8 @@ def load_daily(conn: psycopg.Connection) -> pd.DataFrame:
                   avg_high_price AS h, avg_low_price AS l,
                   high_price_volume AS vh, low_price_volume AS vl
            FROM price_observations_daily
-           WHERE interval_start >= now() - interval '200 days'
-             AND provenance IN ('observed', 'source_historical')""", conn)
+           WHERE interval_start >= %(from)s
+             AND provenance IN ('observed', 'source_historical')""", conn, params={"from": LOADED_FROM})
     for c in ("h", "l"):
         df[c] = pd.to_numeric(df[c], errors="coerce")
     df["d"] = pd.to_datetime(df["d"])

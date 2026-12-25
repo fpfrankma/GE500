@@ -7,10 +7,12 @@ is the full census. The wiki also published API **v2**. v1 is still served but
 "may be removed in the future".
 
 The URL didn't change, but the population behind it did. This note records what
-we measured and the rules GE500 follows as a result. Every number below comes
-from code: `python -m ge500 source report` (CSVs in `output/source_switch/`),
-plus the probes listed in the timeline. Re-run the report as the Jagex panel
-grows.
+we measured and the rules GE500 follows as a result. The comparison of the two
+populations comes from `python -m ge500 source report` (CSVs in
+`output/source_switch/`); re-run it as the Jagex panel grows. The refinement
+counts are the output of `source refine`, the timeline is from the probes it
+lists, and the figures under Rules (373 flagged items, the 0.64–1.25 band) were
+single queries at the time, with no command to repeat them.
 
 ## Timeline (UTC, probed against v2 on 2026-10-18)
 
