@@ -7,7 +7,7 @@ import { ItemTable, Panel, QuoteHeader, Stat } from "@/components/Panels";
 import { fmtPct, sectorSlug, toneOf } from "@/lib/format";
 import {
   getSectorRefs,
-  getBreadth,
+  getLatestBreadth,
   getIndexHeader,
   getIndexSeries,
   getObservedStart,
@@ -57,12 +57,12 @@ export default async function SectorPage({
   const found = await resolve(slug);
   if (!found) notFound();
 
-  const [header, series, observedFrom, breadth, board, composition, gainers, losers, active] =
+  const [header, series, observedFrom, latestBreadth, board, composition, gainers, losers, active] =
     await Promise.all([
       getIndexHeader(found.code),
       getIndexSeries(found.code, "MAX"),
       getObservedStart(found.code),
-      getBreadth(found.sector, 90),
+      getLatestBreadth(found.sector),
       getSectorBoard(),
       getSectorComposition("GE500"),
       getScreen("gainers", 8, { sector: found.sector }),
@@ -71,7 +71,6 @@ export default async function SectorPage({
     ]);
   if (!header) notFound();
 
-  const latestBreadth = breadth.at(-1);
   const ge500Weight = composition.find((c) => c.sector === found.sector);
   const narrow = (header.constituents ?? 0) < NARROW_UNIVERSE_NOTE;
 

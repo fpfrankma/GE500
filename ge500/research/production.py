@@ -336,15 +336,15 @@ def combat_beats(d: ResearchData, story: Story, checks: dict[str, DD.Check]) -> 
 
         Beat("5:15", "Was it broad, or a few items?", seconds=60,
              vo=(f"And before you say that is one index doing something strange — I checked "
-                 f"the whole cross-section. In that week the median constituent fell "
+                 f"the whole cross-section. In that week the median item of today's basket fell "
                  f"{_fmt(breadth['median'], 'pct', 2)}, and "
-                 f"{breadth['share_down'] * 100:.0f} percent of {breadth['n']} constituents "
+                 f"{breadth['share_down'] * 100:.0f} percent of the {breadth['n']} that already traded then "
                  f"were down. The tenth percentile item fell "
                  f"{_fmt(breadth['p10'], 'pct', 0)}. This was not three items dragging an "
                  f"index. This was the entire market."),
-             screen="Histogram of constituent returns for the Nex week, median line marked.",
+             screen="Histogram of item returns for the Nex week, median line marked.",
              capture="Build from verification.md 'nex_week' numbers",
-             lower_third=f"{breadth['share_down'] * 100:.0f}% of {breadth['n']} constituents fell",
+             lower_third=f"{breadth['share_down'] * 100:.0f}% of {breadth['n']} items fell",
              transition="Cut"),
 
         Beat("6:15", "The honest complication", seconds=70,
@@ -466,7 +466,7 @@ def shocks_beats(d: ResearchData, story: Story, checks: dict[str, DD.Check]) -> 
                  f"violent reversal of a rally, not a permanent repricing."),
              screen="shock_nex.png, then the run-up context chart.",
              capture="charts/shock_nex.png",
-             lower_third=f"{breadth['share_down'] * 100:.0f}% of constituents down · median {_fmt(breadth['median'],'pct',1)}",
+             lower_third=f"{breadth['share_down'] * 100:.0f}% of items down · median {_fmt(breadth['median'],'pct',1)}",
              transition="Cut"),
 
         # nothing to say about bosses without a calendar that has some

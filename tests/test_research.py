@@ -605,3 +605,27 @@ def test_no_calendar_gives_an_empty_study_with_its_columns():
     s = pd.Series([1.0, 2.0], index=pd.date_range("2024-01-01", periods=2))
     res = ES.study_many(s, pd.DataFrame(columns=["date", "title", "category", "verified"]))
     assert res.empty and res[res["category"] == "boss"][["event", "date", "abnormal_7d"]].empty
+
+
+def test_an_items_start_price_is_the_one_of_the_start_date():
+    """100 on the start date, 200 from a week later: that is +100%, and it used to be reported as 0%."""
+    from ge500.research import metrics as M
+    days = pd.date_range("2026-01-01", periods=60, freq="D")
+    start, end = days[10], days[50]
+    rows = [{"date": d, "item_id": 1, "name": "a", "sector": "s", "price": 100.0 if d < days[17] else 200.0} for d in days]
+    rows += [{"date": d, "item_id": 2, "name": "late", "sector": "s", "price": 5.0} for d in days[13:]]
+    rows += [{"date": d, "item_id": 3, "name": "jump after the end", "sector": "s",
+              "price": 10.0 if d <= end else 99.0} for d in days]
+    got = M.item_price_change(pd.DataFrame(rows), start, end).set_index("item_id")["change"]
+    assert got.to_dict() == {1: 1.0, 3: 0.0}
+
+
+def test_an_event_that_is_not_seven_days_old_has_no_seven_day_return():
+    from ge500.research import event_study as ES
+    s = pd.Series(1000.0 * 1.001 ** np.arange(400), index=pd.date_range("2025-01-01", periods=400, freq="D"), name="x")
+    r = ES.study(s, s.index[-4], "new", benchmark=s)
+    assert set(r.windows) == {"1d", "3d"} and set(r.abnormal) == {"1d", "3d"}
+    row = r.as_row()
+    assert np.isnan(row["return_7d"]) and np.isnan(row["abnormal_30d"])
+    old = ES.study(s, s.index[-60], "old")
+    assert old.windows["30d"] == pytest.approx(1.001 ** 30 - 1)

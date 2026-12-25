@@ -26,6 +26,7 @@ from dataclasses import replace
 import numpy as np
 import pandas as pd
 
+from ge500.analytics.breadth import in_basket
 from ge500.analytics.index_engine import IndexConfig, IndexResult, simulate, summarize
 
 log = logging.getLogger(__name__)
@@ -134,8 +135,8 @@ def sector_weight_and_contribution(ge500: IndexResult, sectors: pd.DataFrame,
 
 
 def sector_breadth(stats: pd.DataFrame, sectors: pd.DataFrame,
-                   eligible: set[int]) -> pd.DataFrame:
-    """Advance/decline, %>MA30 and new highs/lows per sector per day."""
+                   eligible: set[int], members: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Advance/decline, %>MA30 and new highs/lows per sector per day, over that day's basket if `members` is given."""
     df = stats[stats["item_id"].isin(eligible)].copy()
     df["date"] = pd.to_datetime(df["date"])
     df["sector"] = df["item_id"].map(sectors.set_index("item_id")["sector"])
@@ -150,6 +151,9 @@ def sector_breadth(stats: pd.DataFrame, sectors: pd.DataFrame,
     lo30 = df.pivot(index="date", columns="item_id",
                     values="low_30d").reindex(price.index)
     ret = price / price.shift(1) - 1.0
+    if members is not None:
+        inside = in_basket(members, price)
+        ret, price, ma30 = (x.where(inside) for x in (ret, price, ma30))
 
     sec_of = df.drop_duplicates("item_id").set_index("item_id")["sector"]
     out = []

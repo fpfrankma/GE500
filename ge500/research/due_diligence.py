@@ -45,7 +45,10 @@ class Check:
 # --------------------------------------------------------------------------- Nex
 
 def check_nex_breadth(d: ResearchData) -> Check:
-    """Was the record weekly fall broad, or a handful of heavyweight items?"""
+    """Was the record weekly fall broad, or a handful of heavyweight items?
+
+    Counted over the items of today's basket that already had a price then. The baskets of 2022 aren't stored, so
+    this isn't a count of the constituents of that week, and the text must not say so."""
     wide = d.wg.pivot_table(index="date", columns="item_id", values="price")
     wide.index = pd.to_datetime(wide.index)
     members = set(d.items[d.items["in_ge500"]]["item_id"])
@@ -65,10 +68,10 @@ def check_nex_breadth(d: ResearchData) -> Check:
     ok = nex and nex["share_down"] >= 0.70 and nex["median"] < -0.03
     return Check(
         "nex_breadth",
-        "Was the record weekly decline broad across constituents or concentrated?",
+        "Was the record weekly decline broad, or concentrated in a few items?",
         SUPPORTED if ok else WEAKENED,
-        (f"In the Nex week the median constituent moved {nex['median'] * 100:+.2f}% and "
-         f"{nex['share_down'] * 100:.0f}% of {nex['n']} constituents fell "
+        (f"Among the items of today's basket that were already priced then, the median one moved {nex['median'] * 100:+.2f}% and "
+         f"{nex['share_down'] * 100:.0f}% of {nex['n']} fell in the Nex week "
          f"(10th percentile {nex['p10'] * 100:+.1f}%). The week before, the median was "
          f"{before['median'] * 100:+.2f}% with {before['share_down'] * 100:.0f}% down."
          if nex and before else "cross-section unavailable"),

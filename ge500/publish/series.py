@@ -54,6 +54,7 @@ TIER_BACKCAST = "BACKCAST"
 SRC_COLLECTOR = "wiki_collector"
 SRC_TIMESERIES = "wiki_timeseries"
 SRC_WEIRDGLOOP = "weirdgloop"
+SRC_CARRIED = "carried_forward"      # nothing was collected that day; the level repeats the day before
 
 BASE_VALUE = 1000.0
 
@@ -67,6 +68,18 @@ def sector_slug(sector: str) -> str:
     while "--" in out:
         out = out.replace("--", "-")
     return out.strip("-")
+
+
+def collected_days(conn: psycopg.Connection) -> tuple[pd.Timestamp | None, set[pd.Timestamp]]:
+    """The collector's first day, and every later day up to the newest for which there is not a single row."""
+    with conn.cursor() as cur:
+        cur.execute("""SELECT DISTINCT interval_start::date FROM price_observations_daily
+                       WHERE interval_start >= (SELECT min(interval_start) FROM price_observations_daily
+                                                WHERE provenance = 'observed')""")
+        days = pd.DatetimeIndex([r[0] for r in cur.fetchall()])
+    if not len(days):
+        return None, set()
+    return days.min(), set(pd.date_range(days.min(), days.max(), freq="D").difference(days))
 
 
 class Datasets:
@@ -98,6 +111,8 @@ class Datasets:
         # (e.g. a gap longer than the 7-day heal window, later filled from
         # /timeseries). Such a day is not OBSERVED, whatever its date says.
         self.non_observed_dates: set[pd.Timestamp] = set()
+        # Days in between without a single row. Nobody observed anything on them.
+        _, self.empty_dates = collected_days(conn)
         if self.observed_start is not None:
             with conn.cursor() as cur:
                 cur.execute("""SELECT DISTINCT interval_start::date FROM price_observations_daily
@@ -127,6 +142,8 @@ class Datasets:
         """Tier and source of one published date. OBSERVED requires both a date on
         or after the collector's first observation AND no backfilled row that day."""
         if self.observed_start is not None and date >= self.observed_start:
+            if date in getattr(self, "empty_dates", ()):
+                return TIER_RECONSTRUCTED, SRC_CARRIED
             if date not in getattr(self, "non_observed_dates", ()):
                 return TIER_OBSERVED, SRC_COLLECTOR
             return TIER_RECONSTRUCTED, SRC_TIMESERIES

@@ -140,3 +140,27 @@ def test_a_backfilled_item_does_not_hide_an_uncollected_interval(db_conn):
                        VALUES ('ingest_hourly', %s, 'success')""", (hours[2],))
     db_conn.commit()
     assert _missing_intervals(db_conn, "price_observations_hourly", hours) == [hours[0]]
+
+
+def test_an_old_gap_is_worse_than_a_new_one(db_conn):
+    """Five days on, nothing will ever go back for that hour by itself."""
+    hours = [BASE + HOUR * i for i in range(120)]
+    del hours[3]
+    seed(db_conn, hours)
+    check = by_name(run_checks(db_conn, now=BASE + HOUR * 120 + timedelta(minutes=10)))["hourly_gaps"]
+    assert not check.ok
+    assert "1 missing" in check.detail and "1 too old to heal" in check.detail
+
+
+def test_missing_days_are_reported(db_conn):
+    from datetime import date
+    now = seed_daily(db_conn, date(2026, 9, 1), [1000] * 20)
+    assert by_name(run_checks(db_conn, now=now))["daily_gaps"].ok
+    with db_conn.cursor() as cur:
+        cur.execute("""DELETE FROM price_observations_daily
+                       WHERE interval_start::date IN ('2026-09-04', '2026-09-18')""")
+    db_conn.commit()
+    check = by_name(run_checks(db_conn, now=now))["daily_gaps"]
+    assert not check.ok
+    assert "2 day(s)" in check.detail and "1 too old to heal" in check.detail
+    assert "2026-09-04, 2026-09-18" in check.detail

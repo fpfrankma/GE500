@@ -33,7 +33,7 @@ flowchart LR
     PG[("PostgreSQL<br/>observation tables with a provenance column:<br/>observed / source_historical / derived / backcast<br/>+ raw_payloads + pipeline_runs")]
     A["Analytics<br/>daily_price_stats, sectors,<br/>point-in-time index engine, anomaly policy"]
     R["Research desk<br/>finders, due-diligence checks,<br/>event studies, packets"]
-    P["Publish<br/>read models; every value tagged<br/>OBSERVED / RECONSTRUCTED / BACKCAST"]
+    P["Publish<br/>read models; index levels tagged<br/>OBSERVED / RECONSTRUCTED / BACKCAST"]
     W["Next.js site<br/>reads only; server-rendered SVG charts"]
     API --> C --> PG
     API --> B
@@ -67,9 +67,10 @@ level where a sector has too few items for 2%. Full methodology:
 
 ## Findings
 
-From the research run over 2019-03-31 to 2026-09-07 (reconstructed history plus
-the first collected days), regenerated with `python -m ge500 research scan` and
-`research packet --story <slug>`:
+From one research run over 2019-03-31 to 2026-09-07 (reconstructed history plus
+the first collected days). The tools behind it are `python -m ge500 research scan`,
+`research packet --story <slug>`, `research verify` and `source report`. They always
+use everything published so far, so today they give newer figures than these:
 
 | Finding | Numbers |
 |---|---|
@@ -77,7 +78,7 @@ the first collected days), regenerated with `python -m ge500 research scan` and
 | Weighting decides the answer | Over the same window GE500 returned **−28.7%** and GE500 Equal Weight **+33.8%**: identical constituents, opposite signs. |
 | Gold lost ground against the Bond | The Old School Bond went from 3,709,428 gp to 11,273,388 gp (**+203.9%**). Deflated by the Bond, GE500 fell **−76.3%**, and none of the 15 published indices kept pace. |
 | An obvious explanation, refuted | The Bond fell **22.5%** in the 30 days after the December 2021 Grand Exchange tax, but **27.4%** over the same calendar window in 2020, with no tax. The tax month sits at the 0.8th percentile of all 30-day windows and only the 10.5th of December–January windows. Verdict: **REJECTED**; the pattern is seasonal. |
-| The record week, in context | The largest weekly move is **−13.84%** (2022-01-04 to 01-11, z = −6.80), the week the Nex boss and its gear released. 80% of 403 constituents fell, so the decline was broad, but the index had risen 21.0% and 14.1% in the two prior months, so it is reported as the reversal of a rally, not a crash. |
+| The record week, in context | The largest weekly move is **−13.84%** (2022-01-04 to 01-11, z = −6.80), the week the Nex boss and its gear released. 80% of the 403 items of the 2026 basket that already traded then fell, so the decline was broad, but the index had risen 21.0% and 14.1% in the two prior months, so it is reported as the reversal of a rally, not a crash. |
 | The feed changed population | On 2026-09-30 the source moved from RuneLite-client trades to Jagex data for all clients. Prices stayed continuous (median 2-day return across the switch −0.04%, 52nd percentile of the prior 90 days); volumes did not: the median item's volume ratio was **1.38x**, with p10–p90 of 1.03–2.26x across 4,037 items. |
 
 ## How it avoids fooling itself
@@ -88,7 +89,7 @@ the live interval endpoints, heal windows included) or `source_historical`
 an observation. The one permitted change to an observed row is precision
 refinement: API v1 rounded averages to whole gp, and `source refine` replaces a
 v1 row with its v2 value only when volumes are identical and every price is
-within 0.5 gp; the row is stamped `refined_at`. Published values carry a tier:
+within 0.5 gp; the row is stamped `refined_at`. Index levels and macro series carry a tier:
 OBSERVED (a collector day with no backfilled rows), RECONSTRUCTED (a source's
 own history run through the full methodology), or BACKCAST (2015–2018, when
 Weirdgloop reports volume on 0% of rows in 2015–2017 and 14% in 2018, so

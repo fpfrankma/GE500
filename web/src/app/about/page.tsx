@@ -127,7 +127,7 @@ export default function AboutPage() {
             <p>
               Prices are historical and delayed. Indices are provisional and the
               methodology is a draft that may change; when it does, the change is dated
-              and the previous series is retained. Read the{" "}
+              and all series are rebuilt. Read the{" "}
               <Link href="/methodology#limitations">known limitations</Link> before
               drawing conclusions — particularly the survivorship caveat on any history
               before September 2026.
@@ -145,9 +145,9 @@ export default function AboutPage() {
         <Panel title="Colophon">
           <p className="small dim" style={{ marginTop: 0 }}>
             Market data is collected hourly by a Python service and stored in PostgreSQL.
-            Index mathematics lives in one place in that service; this website only reads
-            already-computed results, so nothing on screen is recalculated in the browser
-            or in the page layer. Charts are rendered on the server as plain SVG — there
+            Index levels are computed in one place in that service, and this website reads
+            them. It works out only simple figures from them, such as the change over 30
+            days, a rebased comparison or the realized volatility. Charts are rendered on the server as plain SVG — there
             is no charting library and almost no client-side JavaScript, which is why
             pages load as fast as they do.
           </p>

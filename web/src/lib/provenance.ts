@@ -34,6 +34,7 @@ export const SOURCE_LABELS: Record<string, string> = {
   wiki_collector: "GE500 collector (OSRS Wiki real-time prices)",
   wiki_timeseries: "OSRS Wiki /timeseries history",
   weirdgloop: "Weirdgloop official GE guide-price history",
+  carried_forward: "No data collected that day; the previous level is repeated",
 };
 
 /** Source panels of the wiki feed (ge500/source_panels.py). Prices carry

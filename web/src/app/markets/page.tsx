@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ItemTable, Panel, Stat } from "@/components/Panels";
 import { fmtPct, sectorSlug } from "@/lib/format";
-import { getAllSectors, getBreadth, getScreen } from "@/lib/queries";
+import { getAllSectors, getLatestBreadth, getScreen } from "@/lib/queries";
 import { Beacon } from "@/components/Beacon";
 
 export const revalidate = 300;
@@ -24,7 +24,7 @@ export default async function MarketsPage({
   const sector = sectors.find((s) => sectorSlug(s) === sectorParam);
   const opts = sector ? { sector } : {};
 
-  const [gainers, losers, activeValue, activeVolume, volatile, highs, lows, unusual, breadth] =
+  const [gainers, losers, activeValue, activeVolume, volatile, highs, lows, unusual, latest] =
     await Promise.all([
       getScreen("gainers", 15, opts),
       getScreen("losers", 15, opts),
@@ -34,10 +34,8 @@ export default async function MarketsPage({
       getScreen("new_highs", 15, opts),
       getScreen("new_lows", 15, opts),
       getScreen("unusual", 15, opts),
-      getBreadth(sector ?? "MARKET", 3),
+      getLatestBreadth(sector ?? "MARKET"),
     ]);
-
-  const latest = breadth.at(-1);
 
   return (
     <>

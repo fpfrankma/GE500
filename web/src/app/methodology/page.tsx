@@ -64,8 +64,9 @@ export default async function MethodologyPage() {
         <h2 id="universe">Eligible universe</h2>
         <p>
           The universe is every item tradeable on the Grand Exchange, taken from the OSRS
-          Wiki real-time prices item mapping. Items join when the mapping first lists them
-          and leave when it stops.
+          Wiki real-time prices item mapping. An item can enter once it has enough
+          price history, and drops out at the next rebalance when it no longer trades
+          enough.
         </p>
 
         <h3 id="exclusions">Structural exclusions</h3>
@@ -199,7 +200,7 @@ export default async function MethodologyPage() {
           days rather than being permanently suppressed; a spike that reverts is never
           fully admitted and unwinds on its own; and no single constituent can move the
           index by more than its weight times the limit on any day. It uses no future
-          information, so a published value is never revised.
+          information: nothing that happens later changes the value of a day.
         </p>
         <p>
           A simple hard cap on daily returns was tested and rejected: measured on real
@@ -226,9 +227,11 @@ export default async function MethodologyPage() {
 
         <h2 id="provenance">Data provenance</h2>
         <p>
-          Not all history is equal, and the site never pretends otherwise. Every published
-          value carries one of three tiers, shown on charts by colour and on quotes by a
-          badge.
+          Not all history is equal, and the site never pretends otherwise. Every index
+          level carries one of three tiers, shown on charts by colour and on the level by a
+          badge. Item prices and market breadth carry none: they are from the newest
+          collected day, and an item&rsquo;s chart also contains the source&rsquo;s own
+          history from before the collector started.
         </p>
         <table>
           <thead>
@@ -275,8 +278,8 @@ export default async function MethodologyPage() {
         </table>
         <p>
           The boundary at the start of 2019 is not a preference. Volume coverage in the
-          historical source is 0% for 2015–2017 and about 14% for 2018, then 98–100% from
-          2019 onward. Traded value cannot be computed without volume, and no volume
+          historical source is 0% for 2015–2017 and about 14% for 2018. From 2019 on it
+          is 98–100%, except in 2021, when it is 90%. Traded value cannot be computed without volume, and no volume
           figure is ever imputed to extend the series. That is why the 2015–2018
           equal-weight series is published as a separate index on the equal-weight page
           rather than spliced onto GE500.
@@ -351,10 +354,11 @@ export default async function MethodologyPage() {
           </tbody>
         </table>
         <p className="small faint">
-          Any change that alters historical index values requires a version increment, a
-          dated note here, and retention of the prior series. Index values are stored with
-          point-in-time constituents and weights so that any published number can be
-          reproduced exactly.
+          Any change to how index values are computed requires a version increment and a
+          dated note here. Every publication rebuilds all series from the collected data.
+          The same data and the same version give the same values, but a gap that is filled
+          later, or a new version, can change past days, and earlier publications are not
+          kept. Baskets with their weights are stored for the period of the wiki history.
         </p>
       </div>
 

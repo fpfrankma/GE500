@@ -5,7 +5,7 @@ import { ItemTable, Panel, QuoteHeader, SectorBoard, Stat } from "@/components/P
 import { fmtGp, fmtIndex, fmtPct, toneOf } from "@/lib/format";
 import { PANEL_LABELS } from "@/lib/provenance";
 import {
-  getBreadth,
+  getLatestBreadth,
   getDailyValues,
   getIndexHeader,
   getIndexSeries,
@@ -22,14 +22,14 @@ import { Beacon } from "@/components/Beacon";
 export const revalidate = 300;
 
 export default async function HomePage() {
-  const [ge, ew, series, observedStart, sectors, breadthSeries, report, gainers, losers, active, unusual, activity] =
+  const [ge, ew, series, observedStart, sectors, breadth, report, gainers, losers, active, unusual, activity] =
     await Promise.all([
       getIndexHeader("GE500"),
       getIndexHeader("GE500EW"),
       getIndexSeries("GE500", "MAX"),
       getObservedStart("GE500"),
       getSectorBoard(),
-      getBreadth("MARKET", 120),
+      getLatestBreadth("MARKET"),
       getReport(),
       getScreen("gainers", 6),
       getScreen("losers", 6),
@@ -51,7 +51,6 @@ export default async function HomePage() {
     );
   }
 
-  const breadth = breadthSeries.at(-1);
   const bestSector = sectors[0];
   const worstSector = sectors.at(-1);
   const activityLatest = activity.at(-1)?.value ?? null;

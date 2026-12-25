@@ -264,6 +264,16 @@ def write_item_snapshot(conn: psycopg.Connection, ds: Datasets,
     return len(rows)
 
 
+def drop_other_indices(conn: psycopg.Connection, codes: list[str]) -> list[str]:
+    """Remove published indices that this run did not build, with their values and constituents.
+
+    A sector that no longer has enough items would otherwise stay on the site for good, with its last level shown as
+    today's. Everything here is rebuilt from the collected data, so it comes back as soon as it qualifies again."""
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM indices WHERE code <> ALL(%s) RETURNING code", (codes,))
+        return sorted(r[0] for r in cur.fetchall())
+
+
 def write_macro(conn: psycopg.Connection, ds: Datasets) -> int:
     """Old School Bond price, plus trading activity and realized volatility."""
     with conn.cursor() as cur:
@@ -285,7 +295,8 @@ def write_macro(conn: psycopg.Connection, ds: Datasets) -> int:
     # Trading activity is a volume total, so its 7-day mean runs WITHIN a source
     # panel and restarts at a change (the changeover day itself is skipped).
     # Values from different panels measure different populations of trades.
-    daily = ds.wiki_tv.sum(axis=1)
+    # A day on which nothing was collected is missing, not a day with no trade.
+    daily = ds.wiki_tv.sum(axis=1, min_count=1)
     activity = panel_rolling_mean(daily, window=7, min_periods=4)
     panels = dict(zip(daily.index, day_panels(daily.index)))
     for date, value in activity.items():

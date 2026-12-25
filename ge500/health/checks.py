@@ -8,7 +8,9 @@ from datetime import datetime, timedelta
 
 import psycopg
 
-from ge500.ingest.timestamps import hour_range, prev_completed_hour, utc_now
+from ge500.ingest.timestamps import (day_range, hour_range, prev_completed_day, prev_completed_hour,
+                                     utc_now)
+from ge500.jobs import HEAL_WINDOW_DAYS, HEAL_WINDOW_HOURS
 from ge500.source_panels import PANELS, TRANSITION, panel_of_day
 
 # Source-change detector: median total unit volume of the last 3 completed daily
@@ -87,12 +89,16 @@ def run_checks(conn: psycopg.Connection, now: datetime | None = None) -> list[Ch
                WHERE interval_start >= %s""", (window_start,))
         present = {r[0] for r in cur.fetchall()}
         missing = sorted(expected_hours - present)
+        # The collector goes back HEAL_WINDOW_HOURS by itself. What is older stays missing until somebody loads it,
+        # so an old gap is the more serious one, not the one to stay quiet about.
+        lost = [m for m in missing if m < prev_completed_hour(now) - timedelta(hours=HEAL_WINDOW_HOURS - 1)]
         detail = f"{len(missing)} missing hourly interval(s) in last 7d"
+        if lost:
+            detail += f", {len(lost)} too old to heal (load with `backfill timeseries --timestep 1h`)"
         if missing:
             shown = ", ".join(f"{m:%m-%d %H:%M}" for m in missing[:12])
             detail += f": {shown}" + (" ..." if len(missing) > 12 else "")
-        recent_missing = [m for m in missing if m >= now - timedelta(hours=48)]
-        results.append(CheckResult("hourly_gaps", not recent_missing, False, detail))
+        results.append(CheckResult("hourly_gaps", not missing, False, detail))
 
         # 6. unusually thin intervals (possible partial/broken source responses)
         cur.execute(
@@ -118,6 +124,22 @@ def run_checks(conn: psycopg.Connection, now: datetime | None = None) -> list[Ch
         False,
         "no daily observations yet" if latest_day is None
         else f"latest daily window opens {latest_day:%Y-%m-%d}"))
+
+    # Days without a single row since collection began. The collector goes back HEAL_WINDOW_DAYS by itself.
+    cur.execute("""SELECT DISTINCT interval_start FROM price_observations_daily
+                   WHERE interval_start >= (SELECT min(interval_start) FROM price_observations_daily
+                                            WHERE provenance = 'observed')""")
+    days = {r[0] for r in cur.fetchall()}
+    if days:
+        newest = prev_completed_day(now)
+        gone = [d for d in day_range(min(days), newest) if d not in days]
+        lost = [d for d in gone if d < newest - timedelta(days=HEAL_WINDOW_DAYS - 1)]
+        detail = f"{len(gone)} day(s) without any data since {min(days):%Y-%m-%d}"
+        if lost:
+            detail += f", {len(lost)} too old to heal (load with `backfill timeseries`)"
+        if gone:
+            detail += ": " + ", ".join(f"{d:%Y-%m-%d}" for d in gone[:12]) + (" ..." if len(gone) > 12 else "")
+        results.append(CheckResult("daily_gaps", not gone, False, detail))
 
     # 8. snapshot freshness
     row = _one(cur, "SELECT max(fetched_at) FROM latest_price_snapshots")

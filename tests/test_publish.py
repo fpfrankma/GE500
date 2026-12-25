@@ -25,11 +25,13 @@ class TestChaining:
         recent = series("2020-01-01", 100, 1000.0, 2.0)   # own base, different level
         combined, junction = chain(hist, recent)
         assert junction == pd.Timestamp("2020-01-01")
-        # no jump: the ratio across the junction equals the recent series' own return
+        # The day of the junction moves as the old series did, the day after as the new one did. Levels differ
+        # here (1000 against 1182.5), so without the link factor the first of these would be a drop of 15%.
         i = combined.index.get_loc(junction)
-        actual = combined.iloc[i + 1] / combined.iloc[i]
-        expected = recent.iloc[1] / recent.iloc[0]
-        assert actual == pytest.approx(expected, rel=1e-12)
+        assert combined.iloc[i] / combined.iloc[i - 1] == pytest.approx(
+            hist.loc[junction] / hist.loc["2019-12-31"], rel=1e-12)
+        assert combined.iloc[i + 1] / combined.iloc[i] == pytest.approx(
+            recent.iloc[1] / recent.iloc[0], rel=1e-12)
 
     def test_chained_series_opens_at_the_base_value(self):
         combined, _ = chain(series("2019-01-01", 400, 1000.0, 0.5),
@@ -100,6 +102,12 @@ class TestProvenance:
             TIER_RECONSTRUCTED, "wiki_timeseries")
         assert ds.provenance_of(pd.Timestamp("2026-09-21"), junction) == (
             TIER_OBSERVED, "wiki_collector")
+
+    def test_a_day_without_any_row_is_not_observed(self):
+        ds = self.FakeDatasets()
+        ds.empty_dates = {pd.Timestamp("2026-09-20")}
+        assert ds.provenance_of(pd.Timestamp("2026-09-20"), pd.Timestamp("2025-11-26")) == (
+            TIER_RECONSTRUCTED, "carried_forward")
 
     def test_backcast_is_never_produced_by_the_chained_path(self):
         """BACKCAST can only come from a forced tier on its own index code, so a

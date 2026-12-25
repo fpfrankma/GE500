@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from ge500.api.client import IntervalPrices, Timeseries
+from ge500.api.client import IntervalPrices, Timeseries, WikiApiError
+from ge500.backfill import weirdgloop as WG
 from ge500.backfill.timeseries import backfill_timeseries
 from ge500.ingest.interval import ingest_interval
 from ge500.ingest.timestamps import from_unix
@@ -76,8 +77,8 @@ def test_backfill_refuses_a_series_whose_step_does_not_match_the_table(db_conn):
     seed_item(db_conn)
     s = series(536)
     s.timestep = 3600  # the source answered hourly points to a daily request
-    run = backfill_timeseries(db_conn, FakeWikiClient(timeseries={536: s}), sleep=lambda s: None)
-    assert run.rows_inserted == 0
+    with pytest.raises(WikiApiError, match="all 1 requests failed"):
+        backfill_timeseries(db_conn, FakeWikiClient(timeseries={536: s}), sleep=lambda s: None)
     with db_conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM price_observations_daily")
         assert cur.fetchone()[0] == 0
@@ -96,3 +97,52 @@ def test_backfill_drops_the_still_open_interval(db_conn):
     with db_conn.cursor() as cur:
         cur.execute("SELECT max(interval_start) FROM price_observations_daily")
         assert cur.fetchone()[0] == from_unix(today - 86400)
+
+
+class Failing(FakeWikiClient):
+    """Answers for the items it has, fails for every other one."""
+
+    def timeseries(self, item_id, lookback="1y"):
+        if item_id not in self._timeseries:
+            raise WikiApiError("no answer")
+        return super().timeseries(item_id, lookback)
+
+
+def last_run(conn):
+    with conn.cursor() as cur:
+        cur.execute("SELECT status, error FROM pipeline_runs ORDER BY run_id DESC LIMIT 1")
+        return cur.fetchone()
+
+
+def test_a_backfill_in_which_everything_fails_is_a_failure(db_conn):
+    for i in (1, 2, 3):
+        seed_item(db_conn, i, f"i{i}")
+    with pytest.raises(WikiApiError, match="all 3 requests failed"):
+        backfill_timeseries(db_conn, Failing(), sleep=lambda s: None)
+    assert last_run(db_conn)[0] == "failure"
+
+
+def test_a_backfill_says_how_many_requests_failed(db_conn):
+    for i in (1, 2, 3):
+        seed_item(db_conn, i, f"i{i}")
+    run = backfill_timeseries(db_conn, Failing(timeseries={2: series(2)}), sleep=lambda s: None)
+    assert (run.requests, run.failed_requests, run.rows_inserted) == (3, 2, 3)
+    assert last_run(db_conn) == ("success", "2 of 3 requests failed")
+
+
+def test_weirdgloop_goes_back_for_items_that_have_fallen_behind(db_conn, monkeypatch, config):
+    """500 rows that end last spring are not 'covered'."""
+    with db_conn.cursor() as cur:
+        for item, days_ago in ((1, 200), (2, 0)):
+            cur.execute("INSERT INTO items (item_id, name) VALUES (%s, %s)", (item, f"i{item}"))
+            cur.execute("""INSERT INTO daily_prices_weirdgloop (item_id, date, price)
+                           SELECT %s, current_date - %s - n, 100 FROM generate_series(0, 499) n""", (item, days_ago))
+    db_conn.commit()
+    asked = []
+    monkeypatch.setattr(WG, "fetch_item", lambda config, session, item_id: asked.append(item_id) or [])
+    monkeypatch.setattr(type(config), "user_agent", "test", raising=False)
+    WG.backfill_weirdgloop(db_conn, config, sleep_seconds=0)
+    assert asked == [1]
+    asked.clear()
+    WG.backfill_weirdgloop(db_conn, config, sleep_seconds=0, include_covered=True)
+    assert sorted(asked) == [1, 2]

@@ -46,6 +46,19 @@ def _parse_interval(value: str | None, kind: str) -> datetime | None:
     return dt
 
 
+def _classify(conn) -> tuple[int, int]:
+    """Sort every item into its sector and list the structural exclusions, from the rules in this repository."""
+    import pandas as pd
+
+    from ge500.sectors.classify import classify_all, store
+    from ge500.sectors.exclusions import apply_exclusions
+
+    n = store(conn, classify_all(pd.read_sql("SELECT item_id, name FROM items", conn)))
+    n_ex = apply_exclusions(conn)
+    conn.commit()
+    return n, n_ex
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="ge500", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -60,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
 
     p_run = sub.add_parser("run", help="composite jobs")
     p_run.add_argument("what", choices=["collect"])
+    p_run.add_argument("--wait", type=float, default=0.0, metavar="SECONDS",
+                       help="wait this long for another collect to finish instead of skipping")
 
     p_back = sub.add_parser("backfill", help="bulk-load source history (provenance=source_historical)")
     p_back.add_argument("what", choices=["timeseries", "weirdgloop", "fivemin"])
@@ -144,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "run":
-            return 1 if jobs.collect(config) else 0
+            return 1 if jobs.collect(config, args.wait) else 0
 
         if args.command == "source":
             if args.what == "panels":
@@ -170,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"refine: intervals={totals.intervals} updated={totals.rows_updated} "
                   f"identical={totals.rows_identical} mismatched={totals.rows_mismatched} "
                   f"missing_at_source={totals.rows_missing_at_source} errors={totals.errors}")
-            return 0
+            return 1 if totals.errors else 0
 
         if args.command == "backfill":
             item_ids = [int(x) for x in args.ids.split(",")] if args.ids else None
@@ -186,15 +201,17 @@ def main(argv: list[str] | None = None) -> int:
                     from ge500.backfill.weirdgloop import backfill_weirdgloop
 
                     run = backfill_weirdgloop(conn, config, item_ids=item_ids,
-                                              limit=args.limit, sleep_seconds=args.sleep)
+                                              limit=args.limit, sleep_seconds=args.sleep,
+                                              include_covered=args.include_covered)
                 else:
                     from ge500.backfill.fivemin import backfill_fivemin
 
                     run = backfill_fivemin(conn, WikiClient(config), hours=args.hours,
                                            sleep_seconds=args.sleep)
             print(f"{run.job_name}: received={run.rows_received} "
-                  f"inserted={run.rows_inserted} skipped={run.rows_skipped}")
-            return 0
+                  f"inserted={run.rows_inserted} skipped={run.rows_skipped} "
+                  f"failed={run.failed_requests} of {run.requests} requests")
+            return 1 if run.failed_requests else 0
 
         if args.command == "analytics":
             with db.connect(config.require_database()) as conn:
@@ -223,18 +240,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "sectors":
-            import pandas as pd
-
-            from ge500.sectors.classify import classify_all, load_sectors, store
-            from ge500.sectors.exclusions import apply_exclusions
+            from ge500.sectors.classify import load_sectors
 
             with db.connect(config.require_database()) as conn:
                 if args.what == "classify":
-                    items = pd.read_sql("SELECT item_id, name FROM items", conn)
-                    frame = classify_all(items)
-                    n = store(conn, frame)
-                    n_ex = apply_exclusions(conn)
-                    conn.commit()
+                    n, n_ex = _classify(conn)
                     print(f"classified {n} items; {n_ex} structural exclusions")
                 else:
                     s = load_sectors(conn)
@@ -246,10 +256,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "publish":
             with db.connect(config.require_database()) as conn:
                 if args.what == "run":
-                    from ge500.publish.run import publish_all
+                    from ge500.publish.run import publish_all, published_until
 
+                    # New items first: a new armour set must be excluded before it can enter next to its own pieces.
+                    _classify(conn)
                     totals = publish_all(conn)
                     print("published: " + ", ".join(f"{k}={v}" for k, v in totals.items()))
+                    until, wanted = published_until(conn), prev_completed_day().date()
+                    if until is None or until < wanted:
+                        print(f"the newest published day is {until}, not {wanted}: its data has not been collected. "
+                              "Run `run collect`, `analytics derive` and `publish run` again.", file=sys.stderr)
+                        return 1
                 else:
                     from ge500.publish.report import generate
 

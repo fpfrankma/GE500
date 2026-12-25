@@ -60,8 +60,9 @@ supply (see the Old School Bond treatment in §5.3).
 ## 2. Eligible universe
 
 The universe is every item tradeable on the Grand Exchange, as published by the
-OSRS Wiki real-time prices `/mapping` endpoint. Items enter the universe when
-the mapping first lists them and leave when it stops listing them.
+OSRS Wiki real-time prices `/mapping` endpoint. An item can enter
+once it has enough price history, and drops out at the next rebalance when it no
+longer trades enough. Leaving the mapping does not remove it by itself.
 
 ### 2.1 Structural exclusions
 
@@ -250,8 +251,8 @@ Consequences, all of them intended:
   update-driven move still reaches the index.
 * A spike that reverts is never fully admitted and unwinds by itself.
 * A single constituent can move the index by at most `weight × L` on any day.
-* It uses no future information, so the published value for a day is never
-  revised.
+* It uses no future information: nothing that happens later changes the value of
+  a day.
 
 A hard winsorization at the same limit was rejected because it clips a genuine
 repricing permanently; a confirmation rule using the following day's price was
@@ -330,8 +331,10 @@ still exist?" — which is not the same question as "what did the market do?"
 ## 11. Methodology versioning
 
 This document is version `{VERSION}` and governs taxonomy `{TAXONOMY_VERSION}`.
-Any change that alters historical index values requires a version bump, a dated
-change note, and retention of the prior series. Index values are stored with
-point-in-time constituents and weights so any published number can be
-reproduced exactly.
+Any change that alters how index values are computed requires a version bump and
+a dated change note. Every publication rebuilds all series from the collected
+data. The same data and the same version give the same values, but a gap that is
+filled later, or a new version, can change past days, and earlier publications
+are not kept. Baskets with their weights are stored for the period of the wiki
+history; for the years before it only the index values are.
 """

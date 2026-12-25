@@ -39,6 +39,7 @@ def backfill_fivemin(conn: psycopg.Connection, client: WikiClient, hours: int = 
     with IngestRun(conn, "backfill_fivemin", endpoint="/5m") as run:
         errors = 0
         for n, interval in enumerate(reversed(missing)):
+            run.requests = n + 1
             if n:
                 time.sleep(sleep_seconds)
             try:
@@ -49,10 +50,13 @@ def backfill_fivemin(conn: psycopg.Connection, client: WikiClient, hours: int = 
                 conn.commit()
             except (WikiApiError, ValueError) as exc:
                 errors += 1
+                run.failed_requests = errors
                 log.warning("5m %s failed: %s", interval, exc)
                 if errors >= 15 and errors > n * 0.5:
                     raise
             if (n + 1) % 100 == 0:
                 log.info("5m backfill: %d/%d intervals, %d rows", n + 1, len(missing),
                          run.rows_inserted)
+        if errors and errors == run.requests:
+            raise WikiApiError(f"all {errors} requests failed")
     return run

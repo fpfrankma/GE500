@@ -35,9 +35,15 @@ def publish_all(conn: psycopg.Connection) -> dict:
             if idx.kind == "headline":
                 totals["contributions"] += store.write_contributions(conn, ds, idx, index_id)
 
+        gone = store.drop_other_indices(conn, [idx.code for idx in indices])
+        if gone:
+            log.warning("no longer published, removed from the site: %s", ", ".join(gone))
+
         eligible = set(ge500.recent.weights.columns) if ge500.recent is not None else set()
-        market_breadth = compute_breadth(ds.stats, eligible)
-        sec_breadth = sector_breadth(ds.stats, ds.sectors, eligible)
+        # Counted over the basket of each day, not over everything that was ever in one.
+        members = ge500.recent.weights if ge500.recent is not None else None
+        market_breadth = compute_breadth(ds.stats, eligible, members=members)
+        sec_breadth = sector_breadth(ds.stats, ds.sectors, eligible, members=members)
         totals["breadth"] = store.write_breadth(conn, market_breadth, sec_breadth)
         totals["items"] = store.write_item_snapshot(conn, ds, ge500)
         totals["macro"] = store.write_macro(conn, ds)
@@ -50,3 +56,11 @@ def publish_all(conn: psycopg.Connection) -> dict:
     conn.commit()
     log.info("published: %s", totals)
     return totals
+
+
+def published_until(conn: psycopg.Connection):
+    """The newest date GE500 has a level for."""
+    with conn.cursor() as cur:
+        cur.execute("""SELECT max(v.date) FROM index_values v JOIN indices i USING (index_id)
+                       WHERE i.code = 'GE500'""")
+        return cur.fetchone()[0]

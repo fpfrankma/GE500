@@ -23,8 +23,15 @@ UNCHANGED_EPS = 1e-6  # relative move below this counts as unchanged
 MIN_COMPARABLE = 50
 
 
+def in_basket(weights: pd.DataFrame, like: pd.DataFrame) -> pd.DataFrame:
+    """Which items were in the index on which day, in the shape of `like`."""
+    return weights.reindex(index=like.index, columns=like.columns).fillna(0.0) > 0
+
+
 def compute_breadth(stats: pd.DataFrame, eligible_items: set[int] | None = None,
-                    min_comparable: int = MIN_COMPARABLE) -> pd.DataFrame:
+                    min_comparable: int = MIN_COMPARABLE,
+                    members: pd.DataFrame | None = None) -> pd.DataFrame:
+    """Breadth per day. `members` (index weights, dates by items) limits each day to the items in that day's basket."""
     df = stats if eligible_items is None else stats[stats["item_id"].isin(eligible_items)]
 
     price = df.pivot(index="date", columns="item_id", values="representative_price")
@@ -44,6 +51,9 @@ def compute_breadth(stats: pd.DataFrame, eligible_items: set[int] | None = None,
     low30 = low30.reindex(price.index)
 
     ret = price / price.shift(1) - 1.0                       # exact 1-day comparisons only
+    if members is not None:
+        inside = in_basket(members, price)
+        ret, price, ma7, ma30 = (x.where(inside) for x in (ret, price, ma7, ma30))
     comparable = ret.notna()
     n = comparable.sum(axis=1)
 

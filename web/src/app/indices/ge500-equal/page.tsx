@@ -5,7 +5,7 @@ import { ProvenanceBadge, ProvenanceLegend } from "@/components/Badges";
 import { Panel, QuoteHeader, Stat } from "@/components/Panels";
 import { fmtIndex, fmtPct, toneOf } from "@/lib/format";
 import {
-  getBreadth,
+  getLatestBreadth,
   getIndexHeader,
   getIndexSeries,
   getObservedStart,
@@ -40,7 +40,7 @@ function rebasePair(a: SeriesPoint[], b: SeriesPoint[]) {
 }
 
 export default async function EqualWeightPage() {
-  const [ew, ge, ewSeries, ewObservedFrom, geSeries, bcHeader, bcSeries, breadth] =
+  const [ew, ge, ewSeries, ewObservedFrom, geSeries, bcHeader, bcSeries, latestBreadth] =
     await Promise.all([
       getIndexHeader("GE500EW"),
       getIndexHeader("GE500"),
@@ -49,14 +49,13 @@ export default async function EqualWeightPage() {
       getIndexSeries("GE500", "MAX"),
       getIndexHeader("GE500EWBC"),
       getIndexSeries("GE500EWBC", "MAX"),
-      getBreadth("MARKET", 5),
+      getLatestBreadth("MARKET"),
     ]);
   if (!ew || !ge) return <p className="section">No published data.</p>;
 
   const { a: ewR, b: geR } = rebasePair(ewSeries, geSeries);
   const spreadAll =
     ew.retAll !== null && ge.retAll !== null ? ew.retAll - ge.retAll : null;
-  const latestBreadth = breadth.at(-1);
 
   return (
     <>

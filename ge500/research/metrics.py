@@ -148,17 +148,17 @@ def item_price_change(wg: pd.DataFrame, start: pd.Timestamp,
                       end: pd.Timestamp) -> pd.DataFrame:
     """Price change per item between two dates from the long-run source.
 
-    Only items priced on BOTH dates are returned, which is itself a
-    survivorship filter and is disclosed by the caller.
+    The price of a date is the last one known on it, at most a week old. Only
+    items priced on BOTH dates are returned, which is itself a survivorship
+    filter and is disclosed by the caller.
     """
-    window = wg[(wg["date"] >= start - pd.Timedelta(days=7))
-                & (wg["date"] <= end + pd.Timedelta(days=1))]
-    if window.empty:
+    def priced_on(day: pd.Timestamp) -> pd.DataFrame:
+        known = wg[(wg["date"] > day - pd.Timedelta(days=7)) & (wg["date"] <= day)]
+        return known.sort_values("date").groupby("item_id").last()
+
+    first, last = priced_on(start), priced_on(end)
+    if first.empty or last.empty:
         return pd.DataFrame()
-    first = (window[window["date"] <= start + pd.Timedelta(days=7)]
-             .sort_values("date").groupby("item_id").last())
-    last = (window[window["date"] >= end - pd.Timedelta(days=7)]
-            .sort_values("date").groupby("item_id").last())
     joined = first[["name", "sector", "price"]].join(
         last[["price"]], rsuffix="_end", how="inner")
     joined = joined[(joined["price"] > 0) & (joined["price_end"] > 0)]

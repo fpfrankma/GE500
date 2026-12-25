@@ -53,7 +53,7 @@ export async function getIndexHeader(code: string): Promise<IndexHeader | null> 
             (SELECT value FROM index_values v JOIN idx USING (index_id)
               WHERE v.date <= latest.date - 30 ORDER BY v.date DESC LIMIT 1) AS v30,
             (SELECT value FROM index_values v JOIN idx USING (index_id)
-              WHERE v.date <= date_trunc('year', latest.date)::date
+              WHERE v.date < date_trunc('year', latest.date)::date   -- last year's closing level
               ORDER BY v.date DESC LIMIT 1) AS vytd,
             (SELECT value FROM index_values v JOIN idx USING (index_id)
               ORDER BY v.date ASC LIMIT 1) AS vfirst
@@ -211,20 +211,24 @@ export type BreadthRow = {
   breadthScore: number | null;
 };
 
-export async function getBreadth(
-  scope = "MARKET",
-  days = 90
-): Promise<BreadthRow[]> {
+/**
+ * Breadth on the newest day of GE500, or null if there is none for that day. A day with too few comparable items has
+ * no breadth, and an older day's must not stand in for it.
+ */
+export async function getLatestBreadth(
+  scope = "MARKET"
+): Promise<BreadthRow | null> {
   const rows = await query<Record<string, unknown>>(
     `SELECT date, n_comparable, pct_up, pct_down, pct_above_ma30,
             new_30d_highs, new_30d_lows, breadth_score
      FROM breadth_daily WHERE scope = $1
-       AND date > (SELECT max(date) FROM breadth_daily WHERE scope = $1)
-                   - ($2::int || ' days')::interval
-     ORDER BY date`,
-    [scope, days]
+       AND date = (SELECT max(v.date) FROM index_values v
+                     JOIN indices i USING (index_id) WHERE i.code = 'GE500')`,
+    [scope]
   );
-  return rows.map((r) => ({
+  const r = rows[0];
+  if (!r) return null;
+  return {
     date: ISO(r.date),
     nComparable: num(r.n_comparable) as number,
     pctUp: num(r.pct_up),
@@ -233,7 +237,7 @@ export async function getBreadth(
     newHighs: num(r.new_30d_highs),
     newLows: num(r.new_30d_lows),
     breadthScore: num(r.breadth_score),
-  }));
+  };
 }
 
 export type ItemRow = {

@@ -128,6 +128,37 @@ def test_divisor_continuity_no_jump_on_constituent_swap():
     assert res.values.max() == pytest.approx(1000.0)
 
 
+def test_the_level_is_carried_across_rebalances():
+    """Every price rises 1% a day, so the index does too, whatever is swapped and on every rebalance day.
+    Resetting the level at a rebalance, or pricing the new basket on the day itself, breaks this."""
+    idx = pd.date_range("2025-01-01", periods=250, freq="D")
+    rise = 100.0 * 1.01 ** np.arange(250)
+    prices = pd.DataFrame({k: rise * k for k in range(1, 7)}, index=idx)
+    tv = pd.DataFrame(1e6, index=idx, columns=prices.columns)
+    tv.loc[idx[120]:, 1] = 1.0
+    tv.loc[idx[120]:, 5] = 1e9
+    res = simulate(cfg(universe_size=5, rebalance="M"), prices, tv)
+    assert len(res.rebalance_dates) > 4
+    baskets = [frozenset(w.index) for w in res.target_weights.values()]
+    assert len(set(baskets)) > 1, "nothing was swapped"
+    assert res.values.pct_change().dropna().to_numpy() == pytest.approx(0.01)
+
+
+def test_a_rebalance_knows_nothing_of_its_own_day():
+    """Selection and weights on day T use data up to T-1. What trades on T itself must not matter."""
+    prices, tv = make_market()
+    base = simulate(cfg(), prices, tv)
+    day = base.rebalance_dates[1]
+    tampered = tv.copy()
+    # A median over 90 days only moves if that day was on one side of it, so do it to every item, both ways.
+    tampered.loc[day] = [0.0 if value > base_day else 1e12 for value, base_day in
+                         zip(tv.loc[day], tv.loc[day - pd.Timedelta(days=89):day].median())]
+    prices_t = prices.copy()
+    prices_t.loc[day, 2] = np.nan
+    got = simulate(cfg(), prices_t, tampered)
+    pd.testing.assert_series_equal(base.target_weights[day], got.target_weights[day])
+
+
 def test_normalized_to_base_value():
     prices, tv = make_market()
     res = simulate(cfg(), prices, tv)

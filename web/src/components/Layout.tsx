@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Search } from "./Search";
 import { fmtIndex, fmtPct, toneOf } from "@/lib/format";
-import { getIndexHeader, getBreadth, getSectorBoard } from "@/lib/queries";
+import { getIndexHeader, getLatestBreadth, getSectorBoard } from "@/lib/queries";
 
 export function Wordmark() {
   return (
@@ -33,14 +33,13 @@ export function Masthead() {
 
 /** The tape: a compact strip of headline numbers on every page. */
 export async function Tape() {
-  const [ge, ew, breadth, sectors] = await Promise.all([
+  const [ge, ew, latestBreadth, sectors] = await Promise.all([
     getIndexHeader("GE500"),
     getIndexHeader("GE500EW"),
-    getBreadth("MARKET", 3),
+    getLatestBreadth("MARKET"),
     getSectorBoard(),
   ]);
   if (!ge) return null;
-  const latestBreadth = breadth.at(-1);
   const best = sectors[0];
   const worst = sectors.at(-1);
 

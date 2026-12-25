@@ -9,11 +9,11 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  getBreadth,
   getConstituents,
   getIndexHeader,
   getIndexSeries,
   getItem,
+  getLatestBreadth,
   getReport,
   getScreen,
   getSectorBoard,
@@ -115,15 +115,14 @@ dbDescribe("sectors and breadth", () => {
   });
 
   it("reports breadth percentages inside [0,1] on a real cross-section", async () => {
-    const rows = await getBreadth("MARKET", 30);
-    expect(rows.length).toBeGreaterThan(0);
-    for (const r of rows) {
-      expect(r.nComparable).toBeGreaterThanOrEqual(50);
-      if (r.pctUp !== null) {
-        expect(r.pctUp).toBeGreaterThanOrEqual(0);
-        expect(r.pctUp).toBeLessThanOrEqual(1);
-      }
-    }
+    const r = await getLatestBreadth("MARKET");
+    const ge = await getIndexHeader("GE500");
+    expect(r).not.toBeNull();
+    expect(r!.date).toBe(ge!.date); // never an older day's
+    expect(r!.nComparable).toBeGreaterThanOrEqual(50);
+    expect(r!.nComparable).toBeLessThanOrEqual(500);
+    expect(r!.pctUp).toBeGreaterThanOrEqual(0);
+    expect(r!.pctUp).toBeLessThanOrEqual(1);
   });
 });
 

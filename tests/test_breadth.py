@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from ge500.analytics.breadth import compute_breadth
+from ge500.analytics.sector_index import sector_breadth
 
 
 def stats_frame(day_prices: dict[int, list[float | None]], start=date(2026, 1, 1)):
@@ -80,3 +81,28 @@ def test_thin_cross_sections_are_dropped_not_reported():
     stats = stats_frame({1: [100, 110], 2: [100, 90]})
     assert compute_breadth(stats).empty            # 2 items < MIN_COMPARABLE
     assert not compute_breadth(stats, min_comparable=1).empty
+
+
+def test_breadth_counts_the_basket_of_the_day():
+    """Item 3 leaves the index on day 3, item 4 joins it. Neither votes on a day it was not in."""
+    stats = stats_frame({1: [100, 110, 121, 133], 2: [100, 110, 121, 133],
+                         3: [100, 90, 80, 70], 4: [100, 90, 80, 70]})
+    days = pd.date_range("2026-01-01", periods=4, freq="D")
+    weights = pd.DataFrame({1: 0.4, 2: 0.4, 3: [0.2, 0.2, np.nan, np.nan], 4: [np.nan, np.nan, 0.0, 0.2]}, index=days)
+    b = compute_breadth(stats, {1, 2, 3, 4}, min_comparable=1, members=weights)
+    assert b["n_comparable"].tolist() == [3, 2, 3]
+    assert b["pct_up"].tolist() == pytest.approx([2 / 3, 1.0, 2 / 3])
+    assert b["new_30d_lows"].tolist() == [1, 0, 1]
+    # without the baskets every item votes every day
+    assert compute_breadth(stats, {1, 2, 3, 4}, min_comparable=1)["n_comparable"].tolist() == [4, 4, 4]
+
+
+def test_sector_breadth_counts_the_basket_of_the_day():
+    up, down = [100 * 1.1 ** i for i in range(3)], [100 * 0.9 ** i for i in range(3)]
+    stats = stats_frame({**{i: up for i in range(20)}, **{i: down for i in range(20, 40)}})
+    sectors = pd.DataFrame({"item_id": range(40), "sector": "Runes"})
+    days = pd.date_range("2026-01-01", periods=3, freq="D")
+    weights = pd.DataFrame({i: ([0.05] * 3 if i < 20 else [0.05, 0.05, 0.0]) for i in range(40)}, index=days)
+    b = sector_breadth(stats, sectors, set(range(40)), members=weights).sort_values("date")
+    assert b["n_comparable"].tolist() == [40, 20]
+    assert b["pct_up"].tolist() == [0.5, 1.0]

@@ -108,6 +108,7 @@ def backfill_timeseries(
     with IngestRun(conn, f"backfill_timeseries_{timestep}", endpoint="/timeseries") as run:
         errors = 0
         for n, item_id in enumerate(targets):
+            run.requests = n + 1
             if n:
                 sleep(sleep_seconds)  # politeness: never hammer the community API
             try:
@@ -119,6 +120,7 @@ def backfill_timeseries(
                         f"not {step_seconds}s; refusing to write it into {table}")
             except WikiApiError as exc:
                 errors += 1
+                run.failed_requests = errors
                 log.warning("timeseries %s failed: %s", item_id, exc)
                 if errors >= 10 and errors > n * 0.5:
                     raise WikiApiError(f"aborting backfill: {errors} errors in {n + 1} requests") from exc
@@ -164,4 +166,6 @@ def backfill_timeseries(
             if (n + 1) % 100 == 0:
                 log.info("backfill progress: %d/%d items, %d rows inserted",
                          n + 1, len(targets), run.rows_inserted)
+        if errors and errors == run.requests:
+            raise WikiApiError(f"all {errors} requests failed")
     return run

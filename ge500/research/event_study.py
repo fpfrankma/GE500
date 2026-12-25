@@ -34,16 +34,18 @@ class EventResult:
     post_levels: dict[str, float] = field(default_factory=dict)
     benchmark_name: str | None = None
     n_reference_windows: int = 0
+    # every horizon asked for, also those the series doesn't reach yet
+    horizons: tuple[str, ...] = ()
 
     def as_row(self) -> dict:
         row = {"event": self.label, "date": str(self.event_date.date()),
                "series": self.series_name, "benchmark": self.benchmark_name,
                "reference_windows": self.n_reference_windows}
-        for key in self.windows:
-            row[f"return_{key}"] = self.windows[key]
-            row[f"abnormal_{key}"] = self.abnormal.get(key)
-            row[f"z_{key}"] = self.z_scores.get(key)
-            row[f"pctile_{key}"] = self.percentiles.get(key)
+        for key in self.horizons or self.windows:
+            row[f"return_{key}"] = self.windows.get(key, np.nan)
+            row[f"abnormal_{key}"] = self.abnormal.get(key, np.nan)
+            row[f"z_{key}"] = self.z_scores.get(key, np.nan)
+            row[f"pctile_{key}"] = self.percentiles.get(key, np.nan)
         return row
 
 
@@ -75,11 +77,13 @@ def study(series: pd.Series, event_date: pd.Timestamp, label: str,
     base_date, base = prior.index[-1], float(prior.iloc[-1])
 
     result = EventResult(label=label, event_date=event_date, series_name=series.name or "series",
-                         pre_level=base,
+                         pre_level=base, horizons=tuple(horizons),
                          benchmark_name=(benchmark.name if benchmark is not None else None))
 
     for key, days in horizons.items():
         end = event_date + pd.Timedelta(days=days - 1)
+        if idx[-1] < end:
+            continue            # not over yet: four days are not "7d"
         window = s.loc[:end]
         if window.empty or window.index[-1] < event_date:
             continue

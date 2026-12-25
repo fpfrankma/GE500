@@ -1,4 +1,8 @@
-import { Pool } from "pg";
+import { Pool, types } from "pg";
+
+// A SQL `date` has no time zone. By default pg turns it into midnight on this server's clock, which is the day before
+// in UTC anywhere east of it. Keep the text the database sends: "2026-12-25".
+types.setTypeParser(types.builtins.DATE, (value) => value);
 
 /**
  * Single pooled connection shared across the server runtime. In development

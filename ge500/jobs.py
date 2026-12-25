@@ -49,27 +49,53 @@ HEAL_WINDOW_5M_HOURS = 24
 HEAL_WINDOW_DAYS = 7
 MAPPING_REFRESH_AFTER = timedelta(hours=20)
 POLITE_PAUSE_SECONDS = 1.0  # between successive healing calls
-LOCK_STALE_AFTER = timedelta(hours=3)
+
+
+if sys.platform == "win32":
+    import msvcrt
+
+    def _lock(handle) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+    def _unlock(handle) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _lock(handle) -> None:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock(handle) -> None:
+        fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 @contextmanager
-def collect_lock(home: Path):
-    """Best-effort single-instance lock (scheduler catch-up can double-fire)."""
+def collect_lock(home: Path, wait_seconds: float = 0.0):
+    """One collect at a time (scheduler catch-up can double-fire).
+
+    The operating system holds the lock for this process and drops it when the process ends, however it ends. So a
+    run that was killed doesn't block the next one, and a run that takes hours never gets a second one beside it.
+    The file stays where it is; only the lock on it means anything.
+    """
     home.mkdir(parents=True, exist_ok=True)
-    lock = home / "collect.lock"
-    if lock.exists():
-        age = utc_now().timestamp() - lock.stat().st_mtime
-        if age < LOCK_STALE_AFTER.total_seconds():
-            raise RuntimeError(f"another collect appears to be running ({lock}, {age:.0f}s old); skipping")
-        log.warning("removing stale lockfile %s (%.0fs old)", lock, age)
-        lock.unlink(missing_ok=True)
-    fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    os.write(fd, str(os.getpid()).encode())
-    os.close(fd)
-    try:
-        yield
-    finally:
-        lock.unlink(missing_ok=True)
+    path = home / "collect.lock"
+    give_up = time.monotonic() + wait_seconds
+    with open(path, "a+b") as handle:
+        while True:
+            try:
+                _lock(handle)
+                break
+            except OSError:
+                left = give_up - time.monotonic()
+                if left <= 0:
+                    raise RuntimeError(f"another collect is running ({path}); skipping") from None
+                time.sleep(min(5.0, left))
+        try:
+            yield
+        finally:
+            _unlock(handle)
 
 
 def ensure_postgres(config: Config, wait_seconds: int = 30) -> None:
@@ -141,10 +167,10 @@ def _last_success_age(conn, job_name: str):
     return None if row[0] is None else utc_now() - row[0]
 
 
-def collect(config: Config) -> int:
+def collect(config: Config, wait_seconds: float = 0.0) -> int:
     """Run one full collection cycle. Returns count of failed steps."""
     failures = 0
-    with collect_lock(config.home):
+    with collect_lock(config.home, wait_seconds):
         ensure_postgres(config)
         client = WikiClient(config)
         conn = db.connect(config.require_database())

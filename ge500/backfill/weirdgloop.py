@@ -58,6 +58,7 @@ def backfill_weirdgloop(
     item_ids: list[int] | None = None,
     limit: int | None = None,
     sleep_seconds: float = 1.0,
+    include_covered: bool = False,
 ) -> IngestRun:
     session = requests.Session()
     session.headers["User-Agent"] = config.user_agent
@@ -68,7 +69,7 @@ def backfill_weirdgloop(
         else:
             cur.execute(
                 """SELECT i.item_id FROM items i
-                   LEFT JOIN (SELECT item_id, count(*) n FROM daily_prices_weirdgloop
+                   LEFT JOIN (SELECT item_id, count(*) n, max(date) last FROM daily_prices_weirdgloop
                               GROUP BY item_id) w USING (item_id)
                    LEFT JOIN (SELECT item_id,
                               sum(coalesce(avg_high_price*high_price_volume,0)
@@ -76,8 +77,10 @@ def backfill_weirdgloop(
                               FROM price_observations_daily WHERE provenance='observed'
                               GROUP BY item_id) t USING (item_id)
                    WHERE NOT i.is_stub AND i.removed_from_mapping_at IS NULL
-                     AND coalesce(w.n, 0) < 100          -- resume: skip covered items
-                   ORDER BY t.tv DESC NULLS LAST, i.item_id"""
+                     -- resume: skip what is loaded and up to date (one request brings an item's whole history)
+                     AND (%(all)s OR coalesce(w.n, 0) < 100 OR w.last < current_date - 3)
+                   ORDER BY t.tv DESC NULLS LAST, i.item_id""",
+                {"all": include_covered},
             )
             targets = [r[0] for r in cur.fetchall()]
     if limit:
@@ -87,12 +90,14 @@ def backfill_weirdgloop(
     with IngestRun(conn, "backfill_weirdgloop", endpoint="weirdgloop:/exchange/history/osrs/all") as run:
         errors = 0
         for n, item_id in enumerate(targets):
+            run.requests = n + 1
             if n:
                 time.sleep(sleep_seconds)
             try:
                 points = fetch_item(config, session, item_id)
             except (WikiApiError, MalformedResponseError, ValueError) as exc:
                 errors += 1
+                run.failed_requests = errors
                 log.warning("weirdgloop %s failed: %s", item_id, exc)
                 if errors >= 10 and errors > n * 0.5:
                     raise
@@ -123,4 +128,6 @@ def backfill_weirdgloop(
             conn.commit()
             if (n + 1) % 100 == 0:
                 log.info("weirdgloop progress: %d/%d items", n + 1, len(targets))
+        if errors and errors == run.requests:
+            raise WikiApiError(f"all {errors} requests failed")
     return run

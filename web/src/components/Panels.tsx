@@ -77,7 +77,7 @@ const HEADERS: Record<Column, string> = {
   volume: "Volume",
   volatility: "30D vol",
   weight: "Weight",
-  ratio: "Vol vs 30D",
+  ratio: "Vol vs 90D",
 };
 
 export function ItemTable({

@@ -1,6 +1,6 @@
 import { ImageResponse } from "next/og";
 import { Arrow, Card, Metric, OG_COLORS, OG_SIZE, cardPath, pct, tone } from "@/lib/og";
-import { getBreadth, getIndexHeader, getIndexSeries, getSectorBoard } from "@/lib/queries";
+import { getIndexHeader, getIndexSeries, getLatestBreadth, getSectorBoard } from "@/lib/queries";
 
 export const alt = "GE500 — Old School RuneScape market index";
 export const size = OG_SIZE;
@@ -8,14 +8,13 @@ export const contentType = "image/png";
 export const revalidate = 900;
 
 export default async function Image() {
-  const [ge, breadthRows, sectors, series] = await Promise.all([
+  const [ge, breadth, sectors, series] = await Promise.all([
     getIndexHeader("GE500"),
-    getBreadth("MARKET", 3),
+    getLatestBreadth("MARKET"),
     getSectorBoard(),
     getIndexSeries("GE500", "1Y", 120),
   ]);
 
-  const breadth = breadthRows.at(-1);
   const best = sectors[0];
   const worst = sectors.at(-1);
   const C = OG_COLORS;

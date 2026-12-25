@@ -36,6 +36,9 @@ class IngestRun:
         self.rows_received = 0
         self.rows_inserted = 0
         self.rows_skipped = 0
+        # For jobs that ask for many things and carry on when one fails.
+        self.requests = 0
+        self.failed_requests = 0
 
     def __enter__(self) -> "IngestRun":
         with self.conn.cursor() as cur:
@@ -50,19 +53,23 @@ class IngestRun:
 
     def __exit__(self, exc_type, exc, tb) -> bool:
         if exc_type is None:
+            note = (f"{self.failed_requests} of {self.requests} requests failed"
+                    if self.failed_requests else None)
             with self.conn.cursor() as cur:
                 cur.execute(
                     """UPDATE pipeline_runs
                        SET finished_at = now(), status = 'success',
-                           rows_received = %s, rows_inserted = %s, rows_skipped = %s
+                           rows_received = %s, rows_inserted = %s, rows_skipped = %s, error = %s
                        WHERE run_id = %s""",
-                    (self.rows_received, self.rows_inserted, self.rows_skipped, self.run_id),
+                    (self.rows_received, self.rows_inserted, self.rows_skipped, note, self.run_id),
                 )
             self.conn.commit()  # atomically commits ingest writes + success marker
             log.info(
                 "%s ok: received=%d inserted=%d skipped=%d",
                 self.job_name, self.rows_received, self.rows_inserted, self.rows_skipped,
             )
+            if note:
+                log.warning("%s: %s", self.job_name, note)
             return False
 
         self.conn.rollback()
