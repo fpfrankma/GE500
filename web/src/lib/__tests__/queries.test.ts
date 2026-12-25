@@ -12,6 +12,7 @@ import {
   getConstituents,
   getIndexHeader,
   getIndexSeries,
+  getObservedStart,
   getItem,
   getLatestBreadth,
   getReport,
@@ -37,19 +38,28 @@ dbDescribe("published indices", () => {
   });
 
   it("downsamples long history but keeps the endpoints", async () => {
-    const series = await getIndexSeries("GE500", "MAX", 200);
+    const [series, header] = await Promise.all([
+      getIndexSeries("GE500", "MAX", 200),
+      getIndexHeader("GE500"),
+    ]);
     expect(series.length).toBeGreaterThan(50);
     expect(series.length).toBeLessThanOrEqual(230);
     const dates = series.map((p) => p.date);
     expect([...dates].sort()).toEqual(dates); // chronological
+    expect([dates[0], dates[dates.length - 1]]).toEqual([header!.firstDate, header!.date]);
   });
 
-  it("labels the live tail OBSERVED and the deep history RECONSTRUCTED", async () => {
-    const series = await getIndexSeries("GE500", "MAX", 400);
+  it("labels the live tail as its header does and the deep history RECONSTRUCTED", async () => {
+    const [series, header] = await Promise.all([
+      getIndexSeries("GE500", "MAX", 400),
+      getIndexHeader("GE500"),
+    ]);
     expect(series[0].provenance).toBe("RECONSTRUCTED");
     expect(series[0].source).toBe("weirdgloop");
     const last = series[series.length - 1];
-    expect(["OBSERVED", "RECONSTRUCTED"]).toContain(last.provenance);
+    expect(last.provenance).toBe(header!.provenance);
+    const since = await getObservedStart("GE500"); // no point before the collector is observed
+    for (const p of series) if (p.provenance === "OBSERVED") expect(p.date >= since!).toBe(true);
   });
 
   it("never labels any GE500 value BACKCAST", async () => {

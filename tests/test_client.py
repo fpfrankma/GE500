@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 import pytest
 import requests
@@ -49,8 +50,6 @@ def test_user_agent_contains_app_and_contact(config):
 
 
 def test_missing_contact_refuses_to_construct_client(config):
-    from dataclasses import replace
-
     from ge500.config import ConfigError
 
     with pytest.raises(ConfigError):
@@ -60,10 +59,11 @@ def test_missing_contact_refuses_to_construct_client(config):
 def test_retries_timeouts_then_succeeds_with_backoff(config):
     body = json.dumps({"data": {"2": {}}}).encode()
     client, session, sleeps = make_client(
-        config, [requests.Timeout(), requests.ConnectionError(), FakeResponse(200, body)])
+        replace(config, backoff_base=1.5), [requests.Timeout(), requests.ConnectionError(), FakeResponse(200, body)])
     data, raw = client.latest()
     assert "2" in data and raw == body
     assert len(session.requests) == 3
+    assert sleeps == [1.5, 3.0]
 
 
 def test_retries_5xx_and_429(config):

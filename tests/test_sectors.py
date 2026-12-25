@@ -89,9 +89,11 @@ def test_third_age_outranks_functional_rules():
 
 
 def test_overrides_beat_rules_and_are_marked_reviewed():
-    item_id = next(iter(OVERRIDES))
-    sector, sub, note, status = OVERRIDES[item_id]
-    frame = classify_all(pd.DataFrame({"item_id": [item_id], "name": ["irrelevant name"]}))
+    name = "Rune scimitar"                      # a rule knows what this is; the override says something else
+    by_rule = classify_name(name)[0]
+    item_id, (sector, sub, note, status) = next((k, v) for k, v in OVERRIDES.items() if v[0] != by_rule)
+    assert by_rule in SECTORS
+    frame = classify_all(pd.DataFrame({"item_id": [item_id], "name": [name]}))
     row = frame.iloc[0]
     assert row["sector"] == sector
     assert row["classification_method"] == "override"

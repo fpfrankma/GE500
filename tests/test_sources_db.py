@@ -2,41 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pandas as pd
 import pytest
 
-from ge500.analytics import longrun
 from ge500.analytics.index_engine import IndexConfig, recommended_config, simulate
 from ge500.analytics.sector_index import MIN_CAP_HEADROOM, sector_configs
 from ge500.analytics.sources import (
-    MIN_VOLUME_COVERAGE, TIER_BACKCAST, TIER_OBSERVED, TIER_RECONSTRUCTED,
+    MIN_VOLUME_COVERAGE,
 )
+from ge500.config import load_config
 
 pytestmark_db = pytest.mark.db
-
-
-# ---- provenance tiers ------------------------------------------------------------
-
-def test_provenance_tiers_are_assigned_by_period():
-    tv_start = pd.Timestamp("2019-01-01")
-    observed = pd.Timestamp("2026-09-01")
-    assert longrun.provenance_for(pd.Timestamp("2016-05-01"), tv_start, observed) == TIER_BACKCAST
-    assert longrun.provenance_for(pd.Timestamp("2022-05-01"), tv_start, observed) == TIER_RECONSTRUCTED
-    assert longrun.provenance_for(pd.Timestamp("2026-09-05"), tv_start, observed) == TIER_OBSERVED
-
-
-def test_backcast_boundary_is_inclusive_of_the_tv_start_date():
-    tv_start = pd.Timestamp("2019-01-01")
-    assert longrun.provenance_for(tv_start, tv_start, None) == TIER_RECONSTRUCTED
-    assert longrun.provenance_for(tv_start - pd.Timedelta(days=1), tv_start, None) == TIER_BACKCAST
-
-
-def test_no_observed_tier_before_the_collector_started():
-    tv_start = pd.Timestamp("2019-01-01")
-    observed = pd.Timestamp("2026-09-01")
-    for d in pd.date_range("2015-01-01", "2026-08-31", freq="180D"):
-        assert longrun.provenance_for(d, tv_start, observed) != TIER_OBSERVED
 
 
 def test_volume_coverage_bar_is_explicit():
@@ -46,11 +25,12 @@ def test_volume_coverage_bar_is_explicit():
 # ---- source separation (schema-level) --------------------------------------------
 
 @pytest.mark.db
-def test_wiki_and_weirdgloop_live_in_separate_tables(db_conn):
-    """A Weirdgloop write must be incapable of touching an observed wiki row."""
-    from ge500.db.migrate import apply_migrations
+def test_the_weirdgloop_backfill_leaves_observed_rows_alone(db_conn, monkeypatch):
+    """The real writer, for a day the collector has already observed."""
+    from ge500.backfill import weirdgloop
 
-    apply_migrations(db_conn)
+    monkeypatch.setattr(weirdgloop, "fetch_item", lambda *a: [
+        {"timestamp": 1767225600000, "price": 555, "volume": 42}])          # 2026-01-01
     with db_conn.cursor() as cur:
         cur.execute("INSERT INTO items (item_id, name) VALUES (1, 'Test item')")
         cur.execute(
@@ -58,10 +38,8 @@ def test_wiki_and_weirdgloop_live_in_separate_tables(db_conn):
                (item_id, interval_start, avg_high_price, avg_low_price,
                 high_price_volume, low_price_volume, provenance)
                VALUES (1, '2026-01-01 00:00+00', 100, 98, 10, 10, 'observed')""")
-        cur.execute(
-            """INSERT INTO daily_prices_weirdgloop (item_id, date, price, volume)
-               VALUES (1, '2026-01-01', 555, 42)""")
         db_conn.commit()
+        weirdgloop.backfill_weirdgloop(db_conn, replace(load_config(), contact="test-suite@example.invalid"), item_ids=[1], sleep_seconds=0)
         cur.execute("""SELECT avg_high_price, provenance FROM price_observations_daily
                        WHERE item_id = 1""")
         price, provenance = cur.fetchone()

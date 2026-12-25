@@ -135,7 +135,7 @@ def test_classify_labels_are_exhaustive():
                         "confirmed_repricing", "persisted_low_volume", "unclassified"}
 
 
-def test_find_large_moves_ignores_illiquid_items_and_non_contiguous_days():
+def test_find_large_moves_ignores_illiquid_items_and_moves_across_a_gap():
     dates = pd.date_range("2025-01-01", periods=40, freq="D")
     rows = []
     for i, d in enumerate(dates):
@@ -148,4 +148,8 @@ def test_find_large_moves_ignores_illiquid_items_and_non_contiguous_days():
     sectors = pd.DataFrame({"item_id": [1], "sector": ["Melee Equipment"]})
     # 5M gp/day is below the 10M eligibility floor -> the move is not indexable
     assert find_large_moves(stats, sectors, min_traded_value=10_000_000).empty
+    # with a lower floor it is one, unless the day before it has no price
+    assert len(find_large_moves(stats, sectors, min_traded_value=1_000_000)) == 1
+    gap = stats[stats["date"] != dates[29]]
+    assert find_large_moves(gap, sectors, min_traded_value=1_000_000).empty
     assert not find_large_moves(stats, sectors, min_traded_value=1_000_000).empty

@@ -76,14 +76,6 @@ def load_matrices(conn: psycopg.Connection, start: pd.Timestamp | None = None,
     return price, wide("traded_value"), wide("volume")
 
 
-def provenance_for(date: pd.Timestamp, tv_start: pd.Timestamp,
-                   observed_start: pd.Timestamp | None) -> str:
-    from ge500.analytics.sources import TIER_OBSERVED
-    if observed_start is not None and date >= observed_start:
-        return TIER_OBSERVED
-    return TIER_RECONSTRUCTED if date >= tv_start else TIER_BACKCAST
-
-
 def annual_metrics(values: pd.Series, weights: pd.DataFrame,
                    turnover: pd.Series) -> pd.DataFrame:
     """Per-calendar-year behaviour of one index run."""

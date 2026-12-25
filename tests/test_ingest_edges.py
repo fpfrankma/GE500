@@ -65,6 +65,13 @@ def test_one_bad_entry_does_not_cost_the_interval(db_conn):
     assert (run.rows_received, run.rows_inserted, run.rows_skipped) == (5, 1, 4)
 
 
+@pytest.mark.db
+def test_a_price_above_the_32_bit_range_is_stored(db_conn):
+    start = floor_hour(utc_now()) - 3 * HOUR
+    ingest_interval(db_conn, answer(start, {"2": {**OK, "avgHighPrice": 3_000_000_000}}), "/1h", start)
+    assert rows(db_conn, "SELECT avg_high_price::bigint FROM price_observations_hourly") == [(3_000_000_000,)]
+
+
 # ------------------------------------------------------------------ connection
 
 class Dropping:
