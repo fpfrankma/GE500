@@ -221,7 +221,8 @@ def build_headline(ds: Datasets) -> list[PublishedIndex]:
                           first_obs=ds.wiki_first, start=ds.wiki_start, volume_panels=True)
         price, tv, units = until(recent.values.index[0], ds.wg_price, ds.wg_tv, ds.wg_units)
         hist = simulate(config, price, tv, unit_volume=units,
-                        first_obs=ds.wg_first, start=ds.wg_start)
+                        first_obs=ds.wg_first, start=ds.wg_start,
+                        volume_gaps_unknown=True)
         idx.values, idx.junction = chain(hist.values, recent.values)
         hm, rm = _weights_metrics(hist), _weights_metrics(recent)
         idx.metrics = pd.concat([hm.loc[hm.index < idx.junction],
@@ -260,7 +261,8 @@ def build_sectors(ds: Datasets) -> list[PublishedIndex]:
             price, tv, units = until(recent.values.index[0], ds.wg_price[cols_h],
                                      ds.wg_tv[cols_h], ds.wg_units[cols_h])
             hist = simulate(scfg, price, tv, unit_volume=units,
-                            first_obs=ds.wg_first.reindex(cols_h), start=ds.wg_start)
+                            first_obs=ds.wg_first.reindex(cols_h), start=ds.wg_start,
+                            volume_gaps_unknown=True)
             idx.values, idx.junction = chain(hist.values, recent.values)
             hm, rm = _weights_metrics(hist), _weights_metrics(recent)
             idx.metrics = pd.concat([hm.loc[hm.index < idx.junction],

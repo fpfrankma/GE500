@@ -15,6 +15,7 @@ from ge500.analytics.breadth import compute_breadth
 from ge500.analytics.index_engine import (
     IndexConfig, IndexResult, simulate, summarize, top10_return_share,
 )
+from ge500.source_panels import day_panels, panel_rolling_mean, volume_window_mask
 
 log = logging.getLogger(__name__)
 
@@ -89,7 +90,6 @@ class Lab:
 
     def run_grid(self, configs: list[IndexConfig]) -> pd.DataFrame:
         rows = []
-        price_ff = self.price.ffill()
         for cfg in configs:
             try:
                 res = simulate(cfg, self.price, self.tv, unit_volume=self.units,
@@ -100,7 +100,7 @@ class Lab:
                 continue
             self.results[cfg.name] = res
             row = summarize(res)
-            row["top10_return_share"] = round(top10_return_share(res, price_ff), 4)
+            row["top10_return_share"] = round(top10_return_share(res), 4)
             row["config"] = cfg.describe()
             rows.append(row)
             log.info("simulated %-16s final=%8.2f effN=%6.1f top10=%5.1f%%",
@@ -140,7 +140,8 @@ class Lab:
         """Remove the n highest-volume items from the dataset entirely and
         re-simulate; report divergence from baseline."""
         base = self.results[cfg.name]
-        top = self.tv.fillna(0).median().nlargest(n_removed).index
+        tv_now = self.tv.loc[volume_window_mask(self.tv.index, 30)]
+        top = tv_now.fillna(0).median().nlargest(n_removed).index
         price = self.price.drop(columns=top)
         tv = self.tv.drop(columns=top)
         units = self.units.drop(columns=top)
@@ -163,7 +164,9 @@ class Lab:
         window = v.index  # only the simulated window: the sparse pre-coverage
         ret30 = v.pct_change(30)         # tail would fake spikes otherwise
         vol30 = v.pct_change().rolling(30).std() * np.sqrt(365)
-        activity = self.tv.sum(axis=1).rolling(7, min_periods=4).mean().reindex(window)
+        # Each day against the usual level of its own source: a change of source is no spike.
+        activity = panel_rolling_mean(self.tv.sum(axis=1), 7, 4)
+        activity = (activity / activity.groupby(day_panels(activity.index)).transform("median")).reindex(window)
         # clip item returns at +/-50% so dead-item manipulation prints don't
         # own the dispersion series (same guard the index valuation uses)
         dispersion = (self.price.pct_change().clip(-0.5, 0.5).std(axis=1)
@@ -185,7 +188,7 @@ class Lab:
             peaks(ret30, "rally_30d")
             + peaks(ret30, "drawdown_30d", ascending=True)
             + peaks(vol30, "volatility_spike")
-            + peaks(activity / activity.median(), "volume_spike")
+            + peaks(activity, "volume_spike")
             + peaks(dispersion, "dispersion_spike")
         )
         return pd.DataFrame(rows)

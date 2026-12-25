@@ -52,7 +52,7 @@ def publish_all(conn: psycopg.Connection) -> dict:
         run.rows_received = totals["values"]
         run.rows_inserted = sum(v for k, v in totals.items() if k != "indices")
 
-    report_mod.generate(conn)
+    report_mod.generate_all(conn)
     conn.commit()
     log.info("published: %s", totals)
     return totals

@@ -10,6 +10,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from ge500.source_panels import baseline_days
+
 log = logging.getLogger(__name__)
 
 PERCENTILES = [0.01, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.99]
@@ -31,12 +33,15 @@ def per_item_metrics(stats: pd.DataFrame, window_days: int = 90) -> pd.DataFrame
     start = end - pd.Timedelta(days=window_days - 1).to_pytimedelta()
     win = stats[stats["date"] >= start]
     g = win.groupby("item_id")
+    # Volumes of one source only: before and after a change of source they count different trades.
+    days, _panel, _same = baseline_days(pd.to_datetime(win["date"]), pd.Timestamp(end), window_days // 3)
+    volumes = win[pd.to_datetime(win["date"]).isin(days)].groupby("item_id")
 
     first_ever = stats.groupby("item_id")["date"].min()
     metrics = pd.DataFrame({
-        "median_traded_value": g["traded_value"].median(),
-        "mean_traded_value": g["traded_value"].mean(),
-        "median_unit_volume": g["total_volume"].median(),
+        "median_traded_value": volumes["traded_value"].median(),
+        "mean_traded_value": volumes["traded_value"].mean(),
+        "median_unit_volume": volumes["total_volume"].median(),
         "trading_days": g["date"].count(),
         "trading_day_frac": g["date"].count() / window_days,
         "median_price": g["representative_price"].median(),

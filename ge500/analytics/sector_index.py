@@ -41,9 +41,9 @@ def sector_configs(base: IndexConfig, sectors: pd.DataFrame,
     for sector, n in eligible_counts.items():
         if n < MIN_SECTOR_CONSTITUENTS:
             continue
-        cap = None if base.cap is None else max(base.cap, MIN_CAP_HEADROOM / n)
+        # The cap follows the number of members at each rebalance (IndexConfig.cap_for), not today's.
         out[sector] = replace(base, name=f"sector:{sector}", universe_size=None,
-                              cap=round(cap, 4) if cap else None)
+                              cap_headroom=MIN_CAP_HEADROOM)
     return out
 
 
@@ -89,7 +89,7 @@ def run_sector_indices(base: IndexConfig, price: pd.DataFrame,
         s = summarize(res)
         rows.append({
             "sector": sector, "publishable": True, "reason": "",
-            "eligible_items": counts.get(sector, 0), "cap_used": cfg.cap,
+            "eligible_items": counts.get(sector, 0), "cap_used": cfg.cap_for(counts.get(sector) or 1),
             "final_value": s["final_value"], "cumulative_return": s["cumulative_return"],
             "ann_volatility": s["ann_volatility"], "max_drawdown": s["max_drawdown"],
             "avg_constituents": s["avg_constituents"],
@@ -107,16 +107,14 @@ def run_sector_indices(base: IndexConfig, price: pd.DataFrame,
     return results, pd.DataFrame(rows)
 
 
-def sector_weight_and_contribution(ge500: IndexResult, sectors: pd.DataFrame,
-                                   price: pd.DataFrame) -> pd.DataFrame:
+def sector_weight_and_contribution(ge500: IndexResult, sectors: pd.DataFrame) -> pd.DataFrame:
     """GE500 weight by sector and each sector's share of index movement."""
     members = sectors.set_index("item_id")["sector"]
     w = ge500.weights
     sec_of = pd.Series({c: members.get(c, "Unclassified") for c in w.columns})
 
     weight_by_sector = w.T.groupby(sec_of).sum().T
-    item_ret = price.ffill()[w.columns].loc[w.index].pct_change()
-    contrib = (w.shift(1) * item_ret)
+    contrib = ge500.contributions[w.columns]
     contrib_by_sector = contrib.T.groupby(sec_of).sum().T
     total_abs = contrib.abs().sum(axis=1).sum()
 

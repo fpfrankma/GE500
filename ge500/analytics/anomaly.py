@@ -34,6 +34,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from ge500.source_panels import day_panels
+
 log = logging.getLogger(__name__)
 
 DEFAULT_LIMIT = 0.50
@@ -63,9 +65,12 @@ def find_large_moves(stats: pd.DataFrame, sectors: pd.DataFrame,
     df["prev_price"] = g["representative_price"].shift(1)
     df["next_price"] = g["representative_price"].shift(-1)
     df["next_date"] = g["date"].shift(-1)
-    df["median_tv_30d"] = g["traded_value"].transform(
+    # What is usual for an item's volume comes from the days of the same source only.
+    by_source = df.groupby(["item_id", df["date"].map(dict(zip(
+        df["date"].unique(), day_panels(df["date"].unique()))))], sort=False)
+    df["median_tv_30d"] = by_source["traded_value"].transform(
         lambda s: s.rolling(30, min_periods=5).median().shift(1))
-    df["median_vol_30d"] = g["total_volume"].transform(
+    df["median_vol_30d"] = by_source["total_volume"].transform(
         lambda s: s.rolling(30, min_periods=5).median().shift(1))
     df["history_days"] = g.cumcount()
 

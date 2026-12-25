@@ -31,6 +31,9 @@ class CheckResult:
     detail: str
 
 
+DAILY_GAP_DAYS = 180          # how far back missing days are looked for
+
+
 def _one(cur, sql: str, params=()) -> tuple:
     cur.execute(sql, params)
     return cur.fetchone()
@@ -68,11 +71,13 @@ def run_checks(conn: psycopg.Connection, now: datetime | None = None) -> list[Ch
             "hourly_freshness", behind <= 1, True,
             f"latest interval {latest_hour:%Y-%m-%d %H:%M}Z; {behind} completed hour(s) behind"))
 
-    # 4. rows in the last hour / day
-    (rows_2h,) = _one(cur, """SELECT count(*) FROM price_observations_hourly
-                              WHERE ingested_at > %s""", (now - timedelta(hours=2),))
-    (rows_24h,) = _one(cur, """SELECT count(*) FROM price_observations_hourly
-                               WHERE ingested_at > %s""", (now - timedelta(hours=24),))
+    # 4. rows in the last hour / day. The collector never goes back further than HEAL_WINDOW_DAYS, and there is
+    # an index on the interval but none on the time of ingestion.
+    oldest = now - timedelta(days=HEAL_WINDOW_DAYS + 2)
+    (rows_2h, rows_24h) = _one(cur, """SELECT count(*) FILTER (WHERE ingested_at > %s), count(*)
+                                       FROM price_observations_hourly
+                                       WHERE ingested_at > %s AND interval_start > %s""",
+                               (now - timedelta(hours=2), now - timedelta(hours=24), oldest))
     results.append(CheckResult(
         "ingest_volume", rows_24h > 0, False,
         f"{rows_2h} hourly rows ingested last 2h, {rows_24h} last 24h"))
@@ -125,14 +130,18 @@ def run_checks(conn: psycopg.Connection, now: datetime | None = None) -> list[Ch
         "no daily observations yet" if latest_day is None
         else f"latest daily window opens {latest_day:%Y-%m-%d}"))
 
-    # Days without a single row since collection began. The collector goes back HEAL_WINDOW_DAYS by itself.
-    cur.execute("""SELECT DISTINCT interval_start FROM price_observations_daily
-                   WHERE interval_start >= (SELECT min(interval_start) FROM price_observations_daily
-                                            WHERE provenance = 'observed')""")
-    days = {r[0] for r in cur.fetchall()}
+    # Days without a single row in the last half year, since collection began. The collector goes back
+    # HEAL_WINDOW_DAYS by itself. Asked day by day, because the index answers that and a DISTINCT reads it all.
+    newest = prev_completed_day(now)
+    cur.execute("""SELECT d, EXISTS (SELECT 1 FROM price_observations_daily p WHERE p.interval_start = d),
+                             EXISTS (SELECT 1 FROM price_observations_daily p
+                                     WHERE p.interval_start = d AND p.provenance = 'observed')
+                   FROM unnest(%s::timestamptz[]) d ORDER BY d""",
+                (day_range(newest - timedelta(days=DAILY_GAP_DAYS), newest),))
+    asked = cur.fetchall()
+    days = {d for d, _, observed in asked if observed}
     if days:
-        newest = prev_completed_day(now)
-        gone = [d for d in day_range(min(days), newest) if d not in days]
+        gone = [d for d, there, _ in asked if d > min(days) and not there]
         lost = [d for d in gone if d < newest - timedelta(days=HEAL_WINDOW_DAYS - 1)]
         detail = f"{len(gone)} day(s) without any data since {min(days):%Y-%m-%d}"
         if lost:
@@ -142,7 +151,9 @@ def run_checks(conn: psycopg.Connection, now: datetime | None = None) -> list[Ch
         results.append(CheckResult("daily_gaps", not gone, False, detail))
 
     # 8. snapshot freshness
-    row = _one(cur, "SELECT max(fetched_at) FROM latest_price_snapshots")
+    row = _one(cur, """SELECT max(x.fetched_at) FROM items i CROSS JOIN LATERAL
+                           (SELECT s.fetched_at FROM latest_price_snapshots s WHERE s.item_id = i.item_id
+                            ORDER BY s.fetched_at DESC LIMIT 1) x""")
     results.append(CheckResult(
         "latest_snapshots",
         row[0] is not None and (now - row[0]) < timedelta(hours=3),

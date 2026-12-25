@@ -86,3 +86,60 @@ def test_days_without_rows_are_found(db_conn, monkeypatch):
     db_conn.commit()
     start, empty = S.collected_days(db_conn)
     assert start == pd.Timestamp("2026-09-01") and empty == {pd.Timestamp("2026-09-05")}
+
+
+def _publish_days(conn, days: int = 12) -> None:
+    """GE500 with two items over some days. The newest day's figures are different from every other day's."""
+    dates = [d.date() for d in pd.date_range("2026-11-01", periods=days, freq="D")]
+    with conn.cursor() as cur:
+        cur.execute("INSERT INTO items (item_id, name) VALUES (1, 'Coal'), (2, 'Iron ore'), (3, 'Left out')")
+        cur.execute("""INSERT INTO indices (code, name, kind, methodology_version, config_json)
+                       VALUES ('GE500', 'GE500', 'headline', 'test', '{}') RETURNING index_id""")
+        index_id = cur.fetchone()[0]
+        for k, d in enumerate(dates):
+            cur.execute("""INSERT INTO index_values (index_id, date, value, ret_1d, constituents, effective_n,
+                                                     top10_weight, provenance, source)
+                           VALUES (%s, %s, %s, 0.01, 2, 2, 1, 'OBSERVED', 'x')""", (index_id, d, 1000.0 + k))
+            for item, ret in ((1, k / 100), (2, -k / 100), (3, 9.0)):
+                cur.execute("""INSERT INTO daily_price_stats (item_id, date, representative_price, traded_value,
+                                                              return_1d, source_quality, source_provenance)
+                               VALUES (%s, %s, 100, 1000, %s, 'two_sided', 'observed')""", (item, d, ret))
+                if item < 3:
+                    cur.execute("INSERT INTO index_contributions VALUES (%s, %s, %s, 0.5, %s)",
+                                (index_id, d, item, ret / 2))
+        cur.execute("""INSERT INTO index_constituents (index_id, effective_date, item_id, weight, rank)
+                       VALUES (%s, '2026-10-01', 1, 0.5, 1), (%s, '2026-10-01', 2, 0.5, 2)""", (index_id, index_id))
+        cur.execute("""INSERT INTO item_daily_snapshot (item_id, date, name, slug, ret_1d, traded_value, in_ge500)
+                       SELECT item_id, '2026-11-12', name, lower(name), 5.0, 1, true FROM items""")
+
+
+def test_reports_are_written_for_missed_and_changed_days(db_conn):
+    from ge500.publish import report
+    _publish_days(db_conn)
+    assert report.generate_all(db_conn) == 12
+    with db_conn.cursor() as cur:
+        cur.execute("SELECT date::text FROM market_reports")
+        assert cur.fetchall() == [("2026-11-12",)]          # the first report ever starts the archive
+        cur.execute("UPDATE market_reports SET date = '2026-11-01'")
+    report.generate_all(db_conn)
+    with db_conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM market_reports")
+        assert cur.fetchone() == (12,)
+        cur.execute("UPDATE index_values SET value = 1500 WHERE date = '2026-11-02'")
+    assert "2026-11-02" in [str(d) for d in report.outdated(db_conn)]
+    assert "2026-11-03" not in [str(d) for d in report.outdated(db_conn)]
+    report.generate_all(db_conn)
+    with db_conn.cursor() as cur:
+        cur.execute("SELECT facts_json->'ge500'->>'value' FROM market_reports WHERE date = '2026-11-02'")
+        assert cur.fetchone() == ("1500.0",)
+
+
+def test_an_older_report_uses_the_figures_of_its_own_day(db_conn):
+    from datetime import date
+
+    from ge500.publish.report import gather_facts
+    _publish_days(db_conn)
+    facts = gather_facts(db_conn, date(2026, 11, 4))
+    assert [(g["name"], g["ret_1d"]) for g in facts["gainers"]] == [("Coal", 0.03), ("Iron ore", -0.03)]
+    assert facts["top_contributors"][0]["ret_1d"] == 0.03
+    assert {a["traded_value"] for a in facts["most_active"]} == {1000.0}

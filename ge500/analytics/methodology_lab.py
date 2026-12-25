@@ -26,6 +26,7 @@ from ge500.config import PROJECT_ROOT
 from ge500.sectors.classify import load_sectors
 from ge500.sectors.exclusions import excluded_ids
 from ge500.sectors.taxonomy import SECTORS, TAXONOMY_VERSION
+from ge500.source_panels import baseline_days
 
 log = logging.getLogger(__name__)
 OUT = PROJECT_ROOT / "output" / "methodology_lab"
@@ -55,7 +56,8 @@ def run(conn: psycopg.Connection) -> None:
     stats["date"] = pd.to_datetime(stats["date"])
 
     recent = stats[stats["date"] >= stats["date"].max() - pd.Timedelta(days=89)]
-    med_tv = recent.groupby("item_id")["traded_value"].median()
+    days, _panel, _same = baseline_days(recent["date"], recent["date"].max(), 30)   # one source's volumes only
+    med_tv = recent[recent["date"].isin(days)].groupby("item_id")["traded_value"].median()
     tax = sectors.merge(med_tv.rename("median_traded_value_90d"),
                         left_on="item_id", right_index=True, how="left")
     tax["excluded_from_index"] = tax["item_id"].isin(excluded)
@@ -93,7 +95,7 @@ def run(conn: psycopg.Connection) -> None:
     report["ge500_wiki"] = summarize(ge500)
 
     sec_table, weight_by_sector, contrib_by_sector = sector_weight_and_contribution(
-        ge500, sectors, price)
+        ge500, sectors)
 
     # ------------------------------------------------------------ sector indices
     sec_results, sec_summary = run_sector_indices(
@@ -156,14 +158,14 @@ def run(conn: psycopg.Connection) -> None:
     for key, vcfg in variants.items():
         try:
             res = simulate(vcfg, lr_price, lr_tv, unit_volume=lr_units,
-                           first_obs=lr_first, start=sim_start)
+                           first_obs=lr_first, start=sim_start, volume_gaps_unknown=True)
         except ValueError as exc:
             log.warning("long-run %s skipped: %s", key, exc)
             continue
         lr_results[key] = res
         row = summarize(res)
         row["name"] = key
-        row["top10_return_share"] = round(top10_return_share(res, lr_price.ffill()), 4)
+        row["top10_return_share"] = round(top10_return_share(res), 4)
         lr_rows.append(row)
         y = longrun.annual_metrics(res.values, res.weights, res.turnover)
         y.insert(0, "candidate", key)

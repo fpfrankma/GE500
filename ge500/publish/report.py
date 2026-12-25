@@ -14,9 +14,23 @@ from datetime import date as Date
 
 import psycopg
 
+from ge500.jobs import HEAL_WINDOW_DAYS
+
 log = logging.getLogger(__name__)
 
 GENERATOR = "deterministic-v1"
+
+# Every item with the figures of day %(d)s, and whether it was in the GE500 basket of that day. The table
+# item_daily_snapshot only has the newest day, so just the names and sectors come from it.
+_DAY = """WITH report_day AS (
+    SELECT s.item_id, s.name, s.slug, s.sector, d.traded_value::float8 AS traded_value,
+           CASE WHEN d.return_1d < 'Infinity' THEN d.return_1d END AS ret_1d,
+           s.item_id IN (SELECT c.item_id FROM index_constituents c JOIN indices i USING (index_id)
+                         WHERE i.code = 'GE500' AND c.effective_date =
+                               (SELECT max(c2.effective_date) FROM index_constituents c2
+                                WHERE c2.index_id = i.index_id AND c2.effective_date <= %(d)s)) AS in_ge500
+    FROM item_daily_snapshot s JOIN daily_price_stats d ON d.item_id = s.item_id AND d.date = %(d)s)
+"""
 
 
 def _pct(x: float | None, digits: int = 2) -> str:
@@ -78,26 +92,28 @@ def gather_facts(conn: psycopg.Connection, report_date: Date | None = None) -> d
                ORDER BY v.ret_1d DESC""", (target,))
         sectors = cur.fetchall()
 
+        # The figures of that day. item_daily_snapshot only has the newest day; names and sectors come from it.
         cur.execute(
-            """SELECT c.item_id, s.name, s.slug, c.contribution, c.weight, s.ret_1d, s.sector
+            _DAY + """SELECT c.item_id, s.name, s.slug, c.contribution, c.weight, r.ret_1d, s.sector
                FROM index_contributions c
                JOIN indices i USING (index_id)
                JOIN item_daily_snapshot s USING (item_id)
-               WHERE i.code='GE500' AND c.date=%s
-               ORDER BY c.contribution DESC""", (target,))
+               LEFT JOIN report_day r USING (item_id)
+               WHERE i.code='GE500' AND c.date=%(d)s
+               ORDER BY c.contribution DESC, c.item_id""", {"d": target})
         contributions = cur.fetchall()
 
         cur.execute(
-            """SELECT name, slug, ret_1d, traded_value, sector FROM item_daily_snapshot
-               WHERE in_ge500 AND ret_1d IS NOT NULL ORDER BY ret_1d DESC LIMIT 5""")
+            _DAY + """SELECT name, slug, ret_1d, traded_value, sector FROM report_day
+               WHERE in_ge500 AND ret_1d IS NOT NULL ORDER BY ret_1d DESC, item_id LIMIT 5""", {"d": target})
         gainers = cur.fetchall()
         cur.execute(
-            """SELECT name, slug, ret_1d, traded_value, sector FROM item_daily_snapshot
-               WHERE in_ge500 AND ret_1d IS NOT NULL ORDER BY ret_1d ASC LIMIT 5""")
+            _DAY + """SELECT name, slug, ret_1d, traded_value, sector FROM report_day
+               WHERE in_ge500 AND ret_1d IS NOT NULL ORDER BY ret_1d ASC, item_id LIMIT 5""", {"d": target})
         losers = cur.fetchall()
         cur.execute(
-            """SELECT name, slug, traded_value, ret_1d, sector FROM item_daily_snapshot
-               WHERE traded_value IS NOT NULL ORDER BY traded_value DESC LIMIT 5""")
+            _DAY + """SELECT name, slug, traded_value, ret_1d, sector FROM report_day
+               WHERE traded_value IS NOT NULL ORDER BY traded_value DESC, item_id LIMIT 5""", {"d": target})
         active = cur.fetchall()
         # Same-day value only: the series restarts after a source-panel change,
         # and an older value would describe a different population of trades.
@@ -219,3 +235,31 @@ def generate(conn: psycopg.Connection, report_date: Date | None = None) -> str |
              json.dumps(facts, default=str), GENERATOR))
     log.info("market report for %s: %s", facts["date"], headline)
     return headline
+
+
+def outdated(conn: psycopg.Connection) -> list[Date]:
+    """Days that need a report: without one, with another level than the index has now, or recent enough that late
+    data can still have changed the rest. Only days the contributions reach back to, and none from before the
+    first report there ever was."""
+    with conn.cursor() as cur:
+        cur.execute("""SELECT v.date FROM index_values v JOIN indices i USING (index_id)
+                       LEFT JOIN market_reports r ON r.date = v.date
+                       WHERE i.code = 'GE500'
+                         AND v.date >= (SELECT min(c.date) FROM index_contributions c WHERE c.index_id = i.index_id)
+                         AND v.date >= COALESCE((SELECT min(date) FROM market_reports), v.date)
+                         AND (r.date IS NULL
+                              OR v.date >= (SELECT max(date) FROM index_values w WHERE w.index_id = i.index_id) - %s
+                              OR abs((r.facts_json->'ge500'->>'value')::float8 - v.value) > 0.005)
+                       ORDER BY v.date""", (HEAL_WINDOW_DAYS,))
+        return [r[0] for r in cur.fetchall()]
+
+
+def generate_all(conn: psycopg.Connection) -> int:
+    """The newest report, and every older one that is missing or no longer right."""
+    with conn.cursor() as cur:
+        cur.execute("SELECT count(*) FROM market_reports")
+        first_ever = cur.fetchone()[0] == 0
+    dates = outdated(conn)
+    for day in dates[-1:] if first_ever else dates:
+        generate(conn, day)
+    return len(dates)

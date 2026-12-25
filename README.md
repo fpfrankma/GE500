@@ -221,7 +221,8 @@ of Jagex Ltd.
   delisted before collection began are absent from the reconstructed period.
 - **Reconstructed history is a backtest.** The methodology was designed in 2026
   and applied to 2019–2026 data. It uses no future data, but its design choices
-  (cap, size, screens) were made with the whole period in view.
+  (cap, size, screens) were made with the whole period in view. So was the choice
+  of sectors to publish, which follows how many items they have in late 2025.
 - **Two estimators.** The Weirdgloop period uses a single daily guide price; the
   wiki period uses side averages of instant-buy and instant-sell trades.
 - **Before 2026-09-30 the feed is a sample.** RuneLite-panel volumes describe

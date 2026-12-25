@@ -161,3 +161,48 @@ def test_flip_window_spanning_the_switch_keeps_only_the_new_panel():
 
     later = bars.assign(interval_start=bars["interval_start"] + pd.Timedelta(days=5))
     assert len(current_panel_only(later)) == len(later)   # single panel: untouched
+
+
+def _doubled_at_the_switch(days: int = 120):
+    """One item, trading 1,000 a day before the switch and 2,000 after it; its price never moves."""
+    dates = pd.date_range("2026-08-15", periods=days, freq="D")
+    units = np.where(dates < pd.Timestamp("2026-09-30"), 1000.0, 2000.0)
+    return pd.DataFrame({"item_id": 1, "date": dates, "representative_price": 10.0, "total_volume": units,
+                         "traded_value": units * 1e5, "return_1d": 0.0, "volatility_30d": 0.0,
+                         "source_quality": "two_sided"})
+
+
+def test_the_study_scripts_never_mix_two_sources_volumes():
+    from ge500.analytics.anomaly import find_large_moves
+    from ge500.analytics.characterize import per_item_metrics
+    from ge500.analytics.experiments import trading_activity_index
+    stats = _doubled_at_the_switch()
+    activity = trading_activity_index(stats.set_index("date")[["traded_value"]])
+    assert activity.to_numpy() == pytest.approx(100.0)
+    assert not activity.index.isin([pd.Timestamp("2026-09-30")]).any()
+
+    for day, usual in (("2026-09-25", 1000.0), ("2026-10-10", 2000.0)):       # a jump on either side of it
+        s = stats.copy()
+        s.loc[s["date"] == day, "return_1d"] = 0.6
+        moves = find_large_moves(s, pd.DataFrame({"item_id": [1], "sector": ["S"]}))
+        assert moves["median_vol_30d"].tolist() == [usual] and moves["volume_ratio"].tolist() == [1.0]
+
+    assert per_item_metrics(stats)["median_unit_volume"].tolist() == [2000.0]
+    early = per_item_metrics(stats[stats["date"] <= "2026-10-10"])            # ten days of the new source: too few
+    assert early["median_unit_volume"].tolist() == [1000.0]
+
+
+def test_a_change_of_source_is_no_volume_spike(tmp_path):
+    from ge500.analytics.compare import Lab
+    from ge500.analytics.index_engine import IndexConfig, simulate
+    dates = pd.date_range("2026-03-01", periods=290, freq="D")
+    price = pd.DataFrame(100.0, index=dates, columns=range(1, 8))
+    tv = pd.DataFrame(1e6, index=dates, columns=price.columns)
+    tv.loc["2026-09-30":] = 3e6
+    tv.loc["2026-06-20":"2026-06-26"] = 1.5e6                                 # the only real one
+    lab = Lab.__new__(Lab)
+    lab.price, lab.tv = price, tv
+    lab.results = {"x": simulate(IndexConfig(name="x", universe_size=5, min_history_days=30, min_median_tv=1.0),
+                                 price, tv, volume_panels=True)}
+    spikes = lab.interesting_periods("x").query("kind == 'volume_spike'")
+    assert spikes.iloc[0]["value"] == 1.5 and str(spikes.iloc[0]["date"]).startswith("2026-06-2")

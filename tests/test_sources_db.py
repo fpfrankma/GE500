@@ -114,9 +114,10 @@ def test_every_eligible_item_has_exactly_one_sector(db_conn):
 def test_small_sectors_get_a_feasible_cap():
     base = recommended_config()
     cfgs = sector_configs(base, pd.DataFrame(), {"Tiny": 19, "Large": 200})
-    assert cfgs["Tiny"].cap == pytest.approx(MIN_CAP_HEADROOM / 19, rel=1e-3)
-    assert cfgs["Tiny"].cap * 19 >= 1.0        # feasible
-    assert cfgs["Large"].cap == base.cap        # global cap already feasible
+    assert cfgs["Tiny"].cap_for(19) == pytest.approx(MIN_CAP_HEADROOM / 19)
+    assert cfgs["Tiny"].cap_for(12) * 12 > 1.0          # also when an earlier basket was smaller
+    assert cfgs["Large"].cap_for(200) == base.cap       # global cap already feasible
+    assert base.cap_for(20) == base.cap                 # GE500's own cap never moves
 
 
 def test_sectors_below_the_minimum_are_not_published():
@@ -140,7 +141,24 @@ def test_sector_index_weights_sum_to_one_and_respect_its_own_cap():
     res = simulate(cfg, price, tv, unit_volume=tv)
     for _d, w in res.target_weights.items():
         assert w.sum() == pytest.approx(1.0)
-        assert (w <= cfg.cap + 1e-9).all()
+        assert (w <= cfg.cap_for(len(w)) + 1e-9).all()
+        assert w.max() > 1.05 * w.min()                 # and it didn't fall back to equal weight
+
+
+def test_a_smaller_earlier_basket_keeps_its_weights():
+    """Ten members at first and twenty later. With one cap for both, made for twenty, the ten went to equal weight."""
+    idx = pd.date_range("2025-01-01", periods=400, freq="D")
+    items = list(range(1, 21))
+    price = pd.DataFrame({i: 100.0 + np.arange(400) * 0.01 for i in items}, index=idx)
+    price.loc[:idx[180], items[10:]] = np.nan
+    tv = pd.DataFrame({i: 1e6 * i for i in items}, index=idx).astype(float).where(price.notna())
+    cfg = IndexConfig(name="s", universe_size=None, cap=0.02, cap_headroom=MIN_CAP_HEADROOM, min_median_tv=1.0,
+                      min_history_days=30, max_daily_vol=None, valuation_policy="F_circuit_breaker")
+    res = simulate(cfg, price, tv, unit_volume=tv)
+    sizes = {len(w): res.caps[d] for d, w in res.target_weights.items()}
+    assert sizes == {10: pytest.approx(0.15), 20: pytest.approx(0.075)}
+    first = next(iter(res.target_weights.values()))
+    assert first.max() == pytest.approx(0.15) and first.max() > 2 * first.min()
 
 
 def test_sector_index_is_continuous_across_a_constituent_change():

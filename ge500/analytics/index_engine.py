@@ -71,6 +71,14 @@ class IndexConfig:
     winsorize_daily: float | None = 0.50
     valuation_policy: str = "B_winsorize"
     base_value: float = 1000.0
+    # Set for baskets of varying size (sectors): the cap of a rebalance is then at least this divided by the
+    # number of its members, so that it always leaves room. Without it a small basket would go to equal weight.
+    cap_headroom: float | None = None
+
+    def cap_for(self, members: int) -> float | None:
+        if not self.cap or not self.cap_headroom:
+            return self.cap
+        return max(self.cap, self.cap_headroom / members)
 
     def describe(self) -> str:
         cap = f" cap={self.cap:.1%}" if self.cap else ""
@@ -99,6 +107,8 @@ class IndexResult:
     target_weights: dict = field(default_factory=dict)  # rebalance date -> Series
     stale_fraction: pd.Series | None = None  # daily weight share priced with stale (ffilled) data
     volume_panel: dict = field(default_factory=dict)  # rebalance date -> panel ranked on (wiki runs)
+    contributions: pd.DataFrame | None = None  # date x item; each day adds up to the index return of that day
+    caps: dict = field(default_factory=dict)   # rebalance date -> weight cap of that basket
 
 
 REBALANCE_MONTHS = {"M": 1, "Q": 3, "S": 6}
@@ -183,6 +193,7 @@ def simulate(
     first_obs: pd.Series | None = None,   # item -> first date ever priced
     start: pd.Timestamp | None = None,
     volume_panels: bool = False,  # True for wiki-feed data: never mix source panels' volumes
+    volume_gaps_unknown: bool = False,  # True for Weirdgloop: a day without a volume isn't a day without trade
 ) -> IndexResult:
     """Backtest one index configuration. price/traded_value must share a full
     daily calendar index. Pass volume_panels=True for wiki real-time data (not
@@ -215,6 +226,13 @@ def simulate(
 
     values = pd.Series(np.nan, index=calendar, dtype=float)
     weights_frames: list[pd.DataFrame] = []
+    contribution_frames: list[pd.DataFrame] = []
+    caps: dict[pd.Timestamp, float | None] = {}
+    # Items whose valuation is still on its way to the market price. Bought now, they would carry the rest of a
+    # move from before they joined into the index.
+    catching_up = None
+    if config.winsorize_daily is not None and config.valuation_policy == "F_circuit_breaker":
+        catching_up = (price_val / price.ffill() - 1.0).abs() > 1e-9
     turnover: dict[pd.Timestamp, float] = {}
     target_weights: dict[pd.Timestamp, pd.Series] = {}
     volume_panel: dict[pd.Timestamp, str] = {}
@@ -237,9 +255,13 @@ def simulate(
             if len(vol_days):
                 volume_panel[reb_date] = str(day_panels(vol_days[-1:])[0])
         tv_sel = tv_win.loc[vol_days]
-        median_tv = tv_sel.fillna(0.0).median()
+        if volume_gaps_unknown:          # judged on the days the source reported, if those are enough
+            median_tv = tv_sel.median().where(tv_sel.notna().mean() >= config.min_trading_frac)
+        else:
+            median_tv = tv_sel.fillna(0.0).median()
         if unit_volume is not None:
-            median_units = unit_volume.loc[vol_days].fillna(0.0).median()
+            units_sel = unit_volume.loc[vol_days]
+            median_units = (units_sel if volume_gaps_unknown else units_sel.fillna(0.0)).median()
         else:  # approximation when unit volumes are not supplied
             median_units = (tv_sel / px_win.loc[vol_days]).fillna(0.0).median()
         coverage = px_win.notna().mean()
@@ -254,6 +276,9 @@ def simulate(
         if config.max_daily_vol is not None:
             ret_std = px_win.pct_change().std()
             eligible &= ret_std.notna() & (ret_std <= config.max_daily_vol)
+        if catching_up is not None:
+            waiting = catching_up.loc[info_end]
+            eligible &= ~(waiting & ~waiting.index.isin(prev_members or ()))
         eligible = eligible.fillna(False)
         ranked = median_tv[eligible].sort_values(ascending=False)
         if len(ranked) < 5:
@@ -263,8 +288,9 @@ def simulate(
         w = raw_weights(config.weighting, median_tv[members], median_units[members],
                         coverage[members])
         w = w / w.sum()
-        if config.cap:
-            w = apply_cap(w, config.cap)
+        caps[reb_date] = config.cap_for(len(members))
+        if caps[reb_date]:
+            w = apply_cap(w, caps[reb_date])
 
         # Turnover vs the previous basket's drifted weights (one-way).
         if prev_drifted is not None:
@@ -287,6 +313,14 @@ def simulate(
         base_pv = float((shares * basket_px0).sum())         # equals `level` by construction
         series = pv / base_pv * level
         values.loc[period] = series
+
+        # What each constituent moved the index by: its shares times its change in valuation price, over the level
+        # of the day before. On a rebalance day the change is counted from the price the new basket was bought at.
+        change = px.diff()
+        change.iloc[0] = px.iloc[0] - basket_px0
+        before = series.shift(1)
+        before.iloc[0] = level
+        contribution_frames.append(change.mul(shares, axis=1).div(before, axis=0))
 
         drift = px.mul(shares, axis=1)
         drift = drift.div(drift.sum(axis=1), axis=0)
@@ -311,7 +345,8 @@ def simulate(
         config=config, values=values, weights=weights,
         rebalance_dates=rebalances, turnover=pd.Series(turnover),
         target_weights=target_weights, stale_fraction=stale_frac.dropna(),
-        volume_panel=volume_panel,
+        volume_panel=volume_panel, caps=caps,
+        contributions=pd.concat(contribution_frames).sort_index(),
     )
 
 
@@ -346,14 +381,10 @@ def summarize(result: IndexResult) -> dict:
     }
 
 
-def top10_return_share(result: IndexResult, price_ff: pd.DataFrame) -> float:
+def top10_return_share(result: IndexResult) -> float:
     """Fraction of total |daily index return| contributed by the 10 items with
     the largest average weight."""
-    w_lag = result.weights.shift(1)
-    px = price_ff[result.weights.columns].loc[result.weights.index]
-    item_ret = px.pct_change()
-    contrib = (w_lag * item_ret)
-    total = contrib.sum(axis=1)
+    contrib = result.contributions
     top_items = result.weights.mean().nlargest(10).index
     with np.errstate(invalid="ignore"):
         share = contrib[top_items].sum(axis=1).abs().sum() / contrib.abs().sum(axis=1).sum()

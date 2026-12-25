@@ -11,6 +11,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from ge500.source_panels import day_panels, panel_rolling_mean
+
 log = logging.getLogger(__name__)
 
 # ---- CPI candidate baskets ------------------------------------------------------
@@ -103,10 +105,11 @@ def cpi_series(stats: pd.DataFrame, items: pd.DataFrame,
 
 def trading_activity_index(tv_matrix: pd.DataFrame) -> pd.Series:
     """Total gp traded per day across all items, 7d mean, rebased to 100 at the
-    first full week. Measures activity, not price."""
-    total = tv_matrix.sum(axis=1)
-    smooth = total.rolling(7, min_periods=4).mean().dropna()
-    return (100 * smooth / smooth.iloc[0]).rename("activity_index")
+    first full week of each source. Measures activity, not price. The levels of
+    two sources can't be compared, so the index starts again when the source changes."""
+    smooth = panel_rolling_mean(tv_matrix.sum(axis=1), 7, 4)
+    first = smooth.groupby(day_panels(smooth.index)).transform("first")
+    return (100 * smooth / first).rename("activity_index")
 
 
 def realized_volatility(index_values: pd.Series, window: int = 30) -> pd.Series:

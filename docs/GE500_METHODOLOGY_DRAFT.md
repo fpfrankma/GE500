@@ -1,4 +1,4 @@
-# GE500 Index Methodology — DRAFT 0.1-draft
+# GE500 Index Methodology — DRAFT 0.2-draft
 
 Generated 2026-09-09Z from the GE500 methodology lab. This is a working
 draft for internal review, not a published methodology. Figures are measured,
@@ -138,8 +138,18 @@ count, so no true market capitalisation exists. Traded value is the honest
 analogue: it measures economic significance, and moving an item's weight
 requires moving real volume, which is expensive.
 
-If a cap is arithmetically infeasible for a basket (cap × N < 1) the basket
-falls back to equal weight. This is reported, never silent.
+A sector has fewer members, so its cap is the larger of 2.0% and 1.5 divided by
+the number of members at that rebalance. Which sectors are published at all is
+decided by how many eligible items they have at the start of the wiki data, and
+applies to their whole history.
+
+An item whose price moved so far that the circuit breaker (6.2) is still catching
+up on the day before a rebalance is not admitted at that one. It would bring the
+rest of a move from before it joined into the index.
+
+Where the source of the reconstructed history reported no volume for a day, that
+day counts as unknown, not as a day without trade. An item needs a reported volume
+on 70% of the days in the window.
 
 ## 5. Index calculation
 
@@ -327,10 +337,15 @@ still exist?" — which is not the same question as "what did the market do?"
 
 ## 11. Methodology versioning
 
-This document is version `0.1-draft` and governs taxonomy `v1`.
+This document is version `0.2-draft` and governs taxonomy `v1`.
 Any change that alters how index values are computed requires a version bump and
 a dated change note. Every publication rebuilds all series from the collected
 data. The same data and the same version give the same values, but a gap that is
 filled later, or a new version, can change past days, and earlier publications
 are not kept. Baskets with their weights are stored for the period of the wiki
 history; for the years before it only the index values are.
+
+| Version | Date | Change |
+| --- | --- | --- |
+| 0.1-draft | September 2026 | First version |
+| 0.2-draft | 25 December 2026 | Items still catching up on a jump wait for the next rebalance. Days without a reported volume count as unknown in the reconstructed history. The cap of a sector follows the number of its members at each rebalance |

@@ -15,7 +15,7 @@ from ge500.analytics.index_engine import recommended_config
 from ge500.publish.series import (
     BASE_VALUE, Datasets, PublishedIndex, TIER_BACKCAST, sector_slug,
 )
-from ge500.sectors.taxonomy import TAXONOMY_VERSION
+from ge500.analytics.methodology_doc import VERSION
 from ge500.source_panels import baseline_days, day_panels, panel_rolling_mean, panel_rows
 
 log = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ def upsert_index(conn: psycopg.Connection, idx: PublishedIndex) -> int:
                    config_json = EXCLUDED.config_json, updated_at = now()
                RETURNING index_id""",
             (idx.code, idx.name, idx.kind, idx.sector, idx.description,
-             TAXONOMY_VERSION, json.dumps(asdict(idx.config))))
+             VERSION, json.dumps(asdict(idx.config))))
         return cur.fetchone()[0]
 
 
@@ -92,9 +92,9 @@ def write_values(conn: psycopg.Connection, ds: Datasets, idx: PublishedIndex,
 def write_constituents(conn: psycopg.Connection, idx: PublishedIndex, index_id: int) -> int:
     if idx.recent is None:
         return 0
-    cap = idx.config.cap
     rows = []
     for effective_date, weights in idx.recent.target_weights.items():
+        cap = idx.recent.caps.get(effective_date, idx.config.cap)
         ordered = weights.sort_values(ascending=False)
         for rank, (item_id, weight) in enumerate(ordered.items(), start=1):
             rows.append((index_id, effective_date.date(), int(item_id), float(weight),
@@ -110,16 +110,18 @@ def write_constituents(conn: psycopg.Connection, idx: PublishedIndex, index_id: 
 
 def write_contributions(conn: psycopg.Connection, ds: Datasets, idx: PublishedIndex,
                         index_id: int) -> int:
-    """weight_{t-1} * return_t per constituent, for the trailing window the site shows."""
+    """How much each constituent moved the index, for the trailing window the site shows.
+
+    From the engine itself, so a day adds up to the index return of that day, on a rebalance day and while the
+    circuit breaker holds a price back too.
+    """
     if idx.recent is None:
         return 0
     w = idx.recent.weights
     if w.empty:
         return 0
     window = w.index[-CONTRIBUTION_DAYS:]
-    px = ds.wiki_price[w.columns].ffill().loc[w.index]
-    contrib = w.shift(1) * px.pct_change()
-    contrib = contrib.loc[window]
+    contrib = idx.recent.contributions.loc[window]
     weights = w.loc[window]
 
     rows = []

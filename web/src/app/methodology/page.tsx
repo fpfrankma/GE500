@@ -351,6 +351,16 @@ export default async function MethodologyPage() {
                 valuation treatment, bundle and Bond exclusions, 13-sector taxonomy.
               </td>
             </tr>
+            <tr>
+              <td>0.2-draft</td>
+              <td>25 December 2026</td>
+              <td>
+                Items whose price is still catching up on a jump wait for the next
+                rebalance. Days without a reported volume count as unknown in the
+                reconstructed history. The weight cap of a sector follows the number of
+                its members at each rebalance.
+              </td>
+            </tr>
           </tbody>
         </table>
         <p className="small faint">

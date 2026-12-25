@@ -159,6 +159,62 @@ def test_a_rebalance_knows_nothing_of_its_own_day():
     pd.testing.assert_series_equal(base.target_weights[day], got.target_weights[day])
 
 
+def _breaker(**kw) -> IndexConfig:
+    return cfg(valuation_policy="F_circuit_breaker", winsorize_daily=0.5, max_daily_vol=None, **kw)
+
+
+def test_contributions_add_up_to_the_index_return_every_day():
+    """Also on a rebalance day, where the basket changes, and while the breaker holds a price back."""
+    prices, tv = make_market()
+    tv.iloc[120:, 0] = 1e12                                # the smallest item becomes the largest
+    base = simulate(_breaker(rebalance="M"), prices, tv)
+    prices.loc[prices.index[150]:, 8] *= 4.0               # takes the breaker several days
+    res = simulate(_breaker(rebalance="M"), prices, tv)
+    assert 8 in res.contributions and not base.values.equals(res.values)
+    assert len({frozenset(w.index) for w in res.target_weights.values()}) > 1
+    returns = res.values.pct_change().dropna()
+    total = res.contributions.sum(axis=1).loc[returns.index]
+    assert total.to_numpy() == pytest.approx(returns.to_numpy(), abs=1e-12)
+    assert set(res.rebalance_dates[1:]) <= set(returns.index)
+
+
+def test_an_item_in_the_middle_of_a_jump_waits_for_the_next_rebalance():
+    """It triples two days before the rebalance and then stands still: nothing of that belongs to the index."""
+    idx = pd.date_range("2025-01-01", periods=250, freq="D")
+    prices = pd.DataFrame(100.0, index=idx, columns=range(1, 8))
+    tv = pd.DataFrame(1e6, index=idx, columns=prices.columns)
+    tv[7] = 1e9
+    days = simulate(_breaker(), prices, tv).rebalance_dates
+    prices.loc[days[0] - pd.Timedelta(days=2):, 7] = 300.0
+    res = simulate(_breaker(), prices, tv)
+    assert 7 not in res.target_weights[days[0]] and 7 in res.target_weights[days[1]]
+    assert res.values.to_numpy() == pytest.approx(1000.0)
+    # one that is already in stays in, and its jump counts in full
+    prices.loc[:, 7] = 100.0
+    prices.loc[days[1] - pd.Timedelta(days=2):, 7] = 300.0
+    res = simulate(_breaker(), prices, tv)
+    assert 7 in res.target_weights[days[1]] and res.values.iloc[-1] > 1100.0
+
+
+def test_unreported_volume_is_not_a_day_without_trade():
+    prices, tv = make_market(n_items=8)
+    tv[8] = 1e9
+    gaps = tv.copy()
+    gaps.iloc[::4, 7] = np.nan               # a quarter of the days not reported
+    gaps.iloc[::2, 6] = np.nan               # half of them: too little to judge by
+    known = simulate(cfg(universe_size=None, min_trading_frac=0.7), prices, tv, volume_gaps_unknown=True)
+    res = simulate(cfg(universe_size=None, min_trading_frac=0.7), prices, gaps, volume_gaps_unknown=True)
+    first = known.rebalance_dates[0]
+    assert 7 in known.target_weights[first] and 7 not in res.target_weights[first]
+    varied = tv.copy()
+    varied[8] = np.where(np.arange(len(tv)) % 4 == 1, 2e9, np.where(np.arange(len(tv)) % 4 == 2, 1e9, 3e9))
+    varied.iloc[::4, 7] = np.nan
+    config = cfg(universe_size=None, min_trading_frac=0.7, weighting="traded_value")
+    right = simulate(config, prices, varied, volume_gaps_unknown=True).target_weights[first][8]
+    as_zero = simulate(config, prices, varied).target_weights[first][8]
+    assert right > as_zero                   # median of 1, 2, 3 is 2; with a zero in between it is 1.5
+
+
 def test_normalized_to_base_value():
     prices, tv = make_market()
     res = simulate(cfg(), prices, tv)
