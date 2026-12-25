@@ -538,3 +538,30 @@ def test_the_screen_counts_the_hours_in_which_nothing_traded(monkeypatch):
     assert got.loc[1, "two_sided_share"] == 1.0 and got.loc[1, "volume_per_bar"] == 200
     assert got.loc[2, "two_sided_share"] == pytest.approx(2 / 576)
     assert got.loc[2, "volume_per_bar"] == pytest.approx(400 / 576)
+
+
+def _with_a_freak_day(at: int, days: int = 120, factor: float = 1000.0) -> pd.DataFrame:
+    """One steady item with a 10% spread that sells a thousand times higher on a single day, on real volume."""
+    d = pd.DataFrame({"item_id": 1, "name": "mix", "d": pd.date_range("2025-06-01", periods=days, freq="D"),
+                      "hi": 1100.0, "lo": 1000.0, "hv": 100_000, "lv": 100_000, "buy_limit": 1000.0})
+    d.loc[at, ["hi", "lo"]] *= factor
+    return d
+
+
+@pytest.mark.parametrize("execution", ["patient", "mid", "cross"])
+def test_a_freak_day_neither_makes_nor_breaks_the_result(execution):
+    """A sale gets at most twice the usual price, and nobody's standing order buys at a thousand times it."""
+    p = SW.SwingParams(signal="spread", execution=execution, min_daily_value=1.0)
+    for at in range(61, 95):          # whichever day of a trip it falls on
+        trades = SW.run(_with_a_freak_day(at), 1e9, p)["trades"]
+        assert len(trades) and trades["px"].max() <= 2 * 1050.0
+    free = SW.SwingParams(signal="spread", execution=execution, min_daily_value=1.0, max_jump=1e9)
+    assert max(SW.run(_with_a_freak_day(at), 1e9, free)["trades"]["px"].max() for at in range(61, 95)) > 1e5
+
+
+def test_one_freak_day_does_not_make_a_dead_item_busy():
+    d = _with_a_freak_day(80)
+    d[["hv", "lv"]] = 2
+    d.loc[80, ["hv", "lv"]] = 100_000
+    sig = SW.build_signals(d, SW.SwingParams())
+    assert sig["liq"].max() < 10_000

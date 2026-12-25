@@ -5,45 +5,47 @@ billions." Every number here comes from code in `ge500/flip/` run against the
 collector's own database. Nothing is estimated, quoted from a guide, or
 extrapolated from a single good trade.
 
-> **Data vintage.** The figures below come from runs in September 2026, on
-> wiki data from before the feed's 2026-09-30 source switch (the RuneLite
-> panel; see `SOURCE_SWITCH_2026-09-30.md`). No saved output in this repository
-> reproduces them; re-run the commands at the end against your own database.
-> Fill capacity on the post-switch (Jagex) panel will differ, because the median
-> item's recorded volume rose about 1.4x at the switch.
-
-> **Correction, 2026-12-24. The profit figures on this page used half the real tax.** The
-> runs charged a sale tax of 1%. The real rate has been
-> [2% since 2025-05-29](https://oldschool.runescape.wiki/w/Grand_Exchange#Tax),
-> so each sale kept about one percentage point too much, which is a large share
-> of a typical margin. The test also bought and sold at fractions of a coin and
-> counted Bonds, which can't be resold without a fee. The code is fixed: the tax
-> is right for each date, prices are whole coins, and Bonds are left out. The
-> figures have not been measured again yet. Until they are, read the tables for
-> their shape (what saturates, which rules help), not for how much you would earn.
+> **When this was measured.** On 2026-12-25, with the real sale tax (2% since
+> 2025-05-29), whole coins and without Bonds: the five-minute figures over
+> 2026-12-18 to 12-25, the daily ones over 2025-09-01 to 2026-12-24. The
+> commands at the end give the figures of your own database and week, so expect
+> others. Where a passage says "in September", the run is older and charged half
+> the tax; it is there for the lesson, not for the amount.
+>
+> **What changed.** An earlier version of this page was measured with a tax of 1%
+> and an engine whose sales could exceed our share of the trade. The profit per
+> hour turned out higher than it said, on a week with 1.4 times the recorded
+> volume, but it needs far less capital than it said, and the claim that mean
+> reversion predicts prices did not hold.
 
 ## The short version
 
 **Flipping profit is bounded by Grand Exchange offer slots and four-hour buy
-limits, not by your bankroll.** Measured out-of-sample over seven days of
-five-minute bars, a members account working eight slots earns about **75k gp per
-hour** while actively re-quoting, and that number is *identical* whether you
-start with 50M or 50B.
+limits, not by your bankroll.** Eight slots picked on the first half of a week
+earned about **107k gp per hour** in the second half, at 10% of the observed
+trade and re-quoting around the clock. More gold does not raise it. The basket
+below was picked and measured on the same 48 hours, so it is a little kinder:
 
 ```
 capital  items gp_per_hour gp_per_day
-   1.0M      8       20.4k     490.3k
-   5.0M      8       31.4k     753.5k
-  10.0M      8       45.1k       1.1M
-  50.0M      8       80.3k       1.9M
- 100.0M      8       80.3k       1.9M     <- saturated
-   1.00B     8       80.3k       1.9M
-  50.00B     8       80.3k       1.9M
+   1.0M      8       60.8k       1.5M
+   5.0M      8      116.0k       2.8M     <- saturated
+  10.0M      8      116.0k       2.8M
+  50.0M      8      116.0k       2.8M
+   1.00B     8      116.0k       2.8M
+  50.00B     8      116.0k       2.8M
 ```
 
-Capital stops mattering at about **36M gp**. Past that, the eight slots are full
-and every item in them is already buying its full four-hour limit. A thousandfold
-increase in bankroll buys exactly zero additional gold per hour.
+The eight slots have use for about **3.1M gp**. Past that, every item in them is
+already buying its full four-hour limit.
+
+**What fills those slots is one coin of margin.** Ancient essence at 12 and 13,
+the elemental runes at 5 and 6, pure essence and feathers at 2 and 3. A sale
+below 50 gp pays no tax, because 2% of it rounds down to nothing, and millions of
+them change hands. It is also where every other flipper quotes the same two
+prices, and this test knows nothing about the queue in front of you. Ancient
+essence alone is 45% of the basket. Read the rate as what is there to be shared,
+not as what you will get.
 
 ### What that means for "billions"
 
@@ -51,13 +53,13 @@ At the measured out-of-sample rate, reaching **1B gp from flipping alone**:
 
 | hours/day actively re-quoting | gp/day | days to 1B | |
 |---|---|---|---|
-| 2 | ~0.15M | ~6,700 | 18 years |
-| 4 | ~0.30M | ~3,300 | 9 years |
-| 8 | ~0.60M | ~1,700 | 4.6 years |
-| 24 (unattended, unrealistic) | ~1.8M | ~550 | 1.5 years |
+| 2 | ~0.21M | ~4,700 | 13 years |
+| 4 | ~0.43M | ~2,300 | 6 years |
+| 8 | ~0.86M | ~1,200 | 3 years |
+| 24 (unattended, unrealistic) | ~2.6M | ~390 | 1 year |
 
-Flipping does not compound past 36M, so these are straight-line, not
-exponential. That is the central result of the flipping study.
+Flipping does not compound once the slots are full, so these are straight-line,
+not exponential. That is the central result of the flipping study.
 
 ## Why quoted margins mislead
 
@@ -65,28 +67,30 @@ exponential. That is the central result of the flipping study.
 
 ```
 === top quoted margins (before persistence screening) ===
-                    name  low_price  high_price quoted persists verdict
-               Onyx ring  1000000.0   1797324.0  7.79B      NaN    TRAP
-            Uncut zenyte 19503000.0  20457690.0  7.50B       0%    TRAP
-           Onyx bracelet  2473261.0   2750000.0  2.49B      NaN    TRAP
-         Fried mushrooms      501.0     99000.0  1.27B       0%    TRAP
-      Skills necklace(4)    13110.0    100000.0 858.9M      94%    TRAP
+                    name    low_price   high_price quoted persists verdict
+            Uncut zenyte   15111222.0   16000000.0  5.69B       0%    TRAP
+           Onyx bracelet    1700000.0    2300000.0  5.54B       0%    TRAP
+                  Zenyte   15350000.0   16125000.0  4.98B       0%    TRAP
+             Onyx amulet    1750000.0    2288460.0  4.93B     100%    TRAP
+      Silver bolts (p++)        294.0     100000.0  1.07B     100%    TRAP
 
-  10 of the top 10 quoted margins do not survive persistence screening.
+  20 of the top 20 quoted margins do not survive persistence screening.
 ```
 
 A quoted margin is the difference between the last instant-buy and the last
 instant-sell observation. Those two prints can be hours apart and one unit deep.
-Onyx ring "offers" 7.79B per buy limit because somebody once instant-bought one
-at 1.8M. You cannot trade it. Of 4,061 items with a positive quoted margin,
-**107 survive persistence screening** — margin positive in at least 80% of bars,
-two-sided flow in at least half.
+Uncut zenyte "offers" 5.69B per buy limit because two people were in a hurry at
+different moments. An item whose margin was positive every time it traded, like
+the onyx amulet, is still a trap when it hardly trades on both sides. Of 4,081
+quoted items, **190 survive persistence screening**: margin positive in at least
+80% of bars, two-sided flow in at least half of all intervals, also counting
+those in which nothing traded.
 
-The items that do survive are unglamorous and familiar: revenant ether, blood /
-death / nature / cosmic / soul runes, Zulrah's scales, steel cannonballs, demon
-tear. The model was given no prior about what OSRS players flip; it rediscovered
-the real universe from flow data alone, which is the strongest evidence the fill
-model is not fantasising.
+The ones that do survive are unglamorous: runes, essence, feathers, bolts, logs,
+flax, vials. The model was given no prior about what OSRS players flip.
+
+Surviving the screen is not enough either. Working all 1,173 items that traded
+over the last 48 hours loses 46.7M in total, and only 619 of them make money.
 
 ## How the simulation works
 
@@ -118,13 +122,13 @@ fill and understated throughput by roughly an order of magnitude.
 
 ### Four rules that turned a losing strategy into a working one
 
-The naive version — quote both sides every bar, hold until filled — lost
+The naive version — quote both sides every bar, hold until filled — in September lost
 **32.4M gp over 21.5 hours**, with 731 of 867 items stuck holding inventory.
 That is textbook adverse selection: your buy only fills when the price is
 falling. Each fix below is something a human flipper actually does.
 
 1. **Spread gate.** Never open a flip into a spread that cannot pay the 2% sale
-   tax (1% in the runs below). This was the single largest source of losses.
+   tax. This was the single largest source of losses.
 2. **One flip in flight per item.** Buying while already long is how the naive
    version accumulated thousands of unsellable units.
 3. **Exit-liquidity gate.** Do not buy an item that has not shown, over the
@@ -158,7 +162,7 @@ ever consulted a future bar, extending the data would change the past.
 and scores it on the second half. Selecting on measured performance and then
 quoting that same number is the standard way a flipping backtest lies.
 
-This test earned its keep. On a two-day window, ranking purely on gold-per-hour
+This test earned its keep. In September, on a two-day window, ranking purely on gold-per-hour
 selected **Black chinchompa**, which made 8,812 gp/hour in the selection window on a 43% win
 rate, then lost 19,613 gp/hour in the next one. A high rate earned from few
 lucky trips does not repeat; a high win rate does. `allocate()` now requires a
@@ -167,106 +171,104 @@ window only.
 
 ### Participation is a real constraint, not a knob to turn up
 
-Before the win-rate filter, out-of-sample performance *inverted* as size grew:
+Before the win-rate filter, in September, out-of-sample performance *inverted* as
+size grew: from 46k gp/hour at 10% of the flow to a loss of 603k at 50%, while
+the selection window looked better with every step. That is the market saying it
+cannot absorb you.
 
-```
- part  train gp/h   TEST gp/h
-   5%      65,997      42,373
-  10%      80,125      46,425
-  20%     118,899      28,639
-  30%     193,643    -128,463
-  50%     384,460    -603,058
-```
-
-In-sample results improved monotonically with assumed size while out-of-sample
-results collapsed. That is the market saying it cannot absorb you.
-
-With the win-rate filter in place and seven days of data, the inversion is gone
-— out-of-sample now tracks in-sample and all eight picks survive:
+With the filter and seven days of data the inversion is gone, but so is the gain
+from size:
 
 ```
  part    in-sample  OUT-OF-SAMPLE    per day   held up
-   5%       72.4k/h         54.0k/h      1.3M 8/8
-  10%       83.1k/h         75.0k/h      1.8M 8/8
-  20%       94.1k/h         81.8k/h      2.0M 8/8
-  30%      107.6k/h         83.8k/h      2.0M 8/8
-  50%      120.0k/h         91.1k/h      2.2M 7/8
+   5%       91.2k/h         89.9k/h      2.2M 8/8
+  10%      119.5k/h        107.4k/h      2.6M 7/8
+  20%      141.3k/h        124.3k/h      3.0M 7/8
+  30%      151.4k/h        114.1k/h      2.7M 7/8
+  50%      170.4k/h        118.5k/h      2.8M 7/8
 ```
 
-The gap between the two columns never closes, though: assumed size always
-flatters the selection window more than the live one. Treat any result quoted at
-high participation with suspicion, including ours.
+Above 20% the selection window keeps improving and the next one does not. Treat
+any result quoted at high participation with suspicion, including ours.
 
 ## The other lane: can position trading absorb billions?
 
-If market making saturates at about 36M, the obvious question is whether holding for
-days can deploy more. `ge500/flip/swing.py` tests this over the dense two-sided
-daily history (2025-01 to 2026-09, 1.2M bars, 3,359 items).
+If market making has use for 3M, the obvious question is whether holding for days
+can deploy more. `ge500/flip/swing.py` tests this over the daily history with both
+an instant-buy and an instant-sell price: 2025-09 to 2026-12, 1.62M bars, 4,073
+items, 83% of all item-days. The database also has such bars from January 2025,
+but until September only for 130 to 520 items, so they are left out. An item can
+be bought once it has 60 days behind it, so trading starts in November 2025.
 
 The decisive move is separating **directional alpha** from **execution cost** by
 running each signal under three execution models: `cross` (market orders both
 ways), `mid` (both legs at the midpoint), and `patient` (limit orders both ways).
+Starting with 100M, on items that trade at least 50M gp on a usual day
+(`flip swing --capital 100e6`):
 
 ```
-    signal     exec       final     total      CAGR    maxDD  trips   win
- reversion    cross         49M    -50.9%    -34.2%   -50.9%    455  0.37
- reversion      mid        124M     23.8%     13.4%   -20.5%    429  0.51
- reversion  patient        149M     48.8%     26.4%   -13.3%    386  0.71
-  momentum    cross          0M   -100.0%    -99.7%  -100.0%   1557  0.30
-  momentum      mid          0M    -99.7%    -96.8%   -99.8%   1532  0.47
-  momentum  patient        158M     58.5%     31.2%   -82.3%   1906  0.67
-    spread    cross          0M   -100.0%   -100.0%  -100.0%    710  0.16
-    spread      mid          1M    -99.3%    -94.8%   -99.7%   2135  0.56
-    spread  patient      1,560M   1460.4%    405.9%    -9.1%   2356  0.90
+    signal     exec       final     total    maxDD  trips   win
+ reversion    cross       35.8M    -64.2%   -72.4%    323  0.30
+ reversion      mid       69.7M    -30.3%   -45.9%    291  0.45
+ reversion  patient      120.7M     20.7%   -21.6%    272  0.51
+  momentum    cross        0.0M   -100.0%  -100.0%    668  0.31
+  momentum      mid        0.2M    -99.8%   -99.8%    662  0.42
+  momentum  patient       20.2M    -79.8%   -87.0%   1452  0.55
+    spread    cross        0.0M   -100.0%  -100.0%   1047  0.08
+    spread      mid       76.4M    -23.6%   -28.6%    580  0.44
+    spread  patient      484.7M    384.7%    -1.3%   2112  0.86
 ```
 
-Read the `mid` column. **Momentum and spread signals have no directional alpha
-at all** — they lose 99% when you strip the spread out. They only appear
-profitable under `patient` execution because they are earning the spread, not
-predicting the move. Mean reversion is the one signal with genuine directional
-content, and it is modest: 13.4% CAGR before execution costs.
+Read the `mid` column. **None of the three signals predicts where a price goes**:
+all of them lose money once the spread is taken out, and mean reversion, which an
+earlier version of this page called the exception, loses 30% with the real tax.
+What earns under `patient` is the spread, not the forecast. That makes it the
+same business as market making, once a day instead of every five minutes.
 
-The obvious conclusion — "use the spread signal with patient execution, turn
-100M into 1.56B" — is wrong, and the way it is wrong is instructive.
+### Two items that nearly fooled us
 
-### The Mint cake problem
+Some days are not a market. On 2026-02-23 Mint cake, normally 33 units a day at a
+4% spread, traded 31,642 units between 80,828 and 231,982. An early version of
+the simulation bought at the low, sold at the high the next day, and made 43% of
+its whole profit there. `max_capture_vs_typical` caps the assumed spread at twice
+the item's own usual one.
 
-43.5% of that 1.45B profit came from a single item. Mint cake normally trades 33
-units a day at a 4% spread. On 2026-02-23 it traded 31,642 units with an
-instant-sell average of 80,828 and an instant-buy average of 231,982 — a 187%
-intraday range on real volume. The simulation bought 3,164 units at the low and
-sold them the next day at 220,437.
+That was not enough. On 2026-03-21 a thousand Antifire mix(1), worth about 230 gp,
+changed hands at 287,000 each. The simulation held some and sold them that day,
+and that single sale was a third to half of its profit, depending on the starting
+capital. An order that stands there fills at its own price, not at that one. So
+now a sale gets at most twice the item's median price of the last week, a purchase
+above that does not happen (`max_jump`), and one freak day no longer makes a dead
+item count as busy.
 
-Those are real bars, not a bug. But "patient execution" on such a day means
-assuming your limit buy sat at the bottom of a 187% range while the item was
-spiking. That is not passive execution, it is being on the right side of a
-stampede. `max_capture_vs_typical` now caps assumed capture at twice the item's
-own trailing median spread, which removes those days without removing the item.
-
-With the cap applied, the strategy still works and still refuses to scale:
+### It does not scale either
 
 ```
-     start       final  multiple     gp/day    maxDD   top1  names
-       10M        420M    41.98x      0.66M   -31.6%  18.1%    267
-      100M        494M     4.94x      0.64M   -29.4%  18.8%    268
-    1,000M      1,474M     1.47x      0.77M   -12.8%  25.8%    266
-   10,000M     10,380M     1.04x      0.61M    -3.8%  16.6%    259
+     start       final     profit     gp/day    maxDD   top item  names
+       10M        394M      +384M      0.80M    -2.0%        16%     67
+      100M        485M      +385M      0.80M    -1.3%        16%     67
+    1,000M      1,388M      +388M      0.81M    -1.0%        16%     68
+   10,000M     10,392M      +392M      0.82M    -0.1%        16%     69
 ```
 
-**~0.6–0.8M gp/day, flat across a thousandfold range of capital.** Year by year,
-with identical parameters: 2025 +21.4%, 2026 +30.6%.
+**About 0.8M gp a day, whether you start with 10M or with a thousand times as
+much.** Per month it earned about 24M until September 2026 and 43M since. That is
+when the feed began to record the trades of all clients (see
+`SOURCE_SWITCH_2026-09-30.md`), and 10% of more recorded trade is more. It does not
+mean the market got better.
 
-## Two independent methods, one answer
+## Two methods, one shape
 
 | method | data | horizon | fills | result |
 |---|---|---|---|---|
-| market making | 5-minute bars, 168h | minutes | explicit flow model | ~1.8M gp/day |
-| position trading | daily bars, 20 months | days | patient + anti-trap cap | ~0.7M gp/day |
+| market making | 5-minute bars, 168h | minutes | explicit flow model | ~2.6M gp/day around the clock |
+| position trading | daily bars, 14 months | days | patient, guarded against freak days | ~0.8M gp/day |
 
-Different data, different horizons, different engines, same conclusion: **gold
-per day is roughly flat in capital, somewhere around 1M.** That agreement is the
-strongest result in this document, because the two methods share almost no code
-and could easily have disagreed.
+The amounts differ by a factor of three: one re-quotes every five minutes, the
+other once a day. What they agree on is the shape. Both earn the spread and not
+the forecast, both live mostly off runes, essence and feathers (61% of the profit
+in the daily test), and **neither earns more with more gold.** They are not fully
+independent witnesses, since both take a share of the same recorded trade.
 
 ## What this tool will not do
 
@@ -287,19 +289,20 @@ python -m ge500 flip swing                   daily position trading by execution
 
 ## Honest limitations
 
-- **The five-minute window is seven days.** 3.28M bars over 4,404 items, split
-  into 3.5 days of selection and 3.5 days of scoring. On a two-day window the
-  same measurement ranged 30k–80k gp/hour depending on where the window fell, so
-  treat 75k as a central estimate rather than a forecast. It stabilises further
-  as the collector accumulates history; nothing else needs to change.
+- **The five-minute window is seven days**, split into 3.5 days of selection and
+  3.5 days of scoring. In September the same measurement on two-day windows ranged
+  from 30k to 80k gp/hour depending on where the window fell, so treat 107k as one
+  week's result, not as a forecast.
 - **No queue position.** Two flippers quoting the same price do not both fill.
-  The 10% participation cap is a crude stand-in for competition.
+  The 10% participation cap is a crude stand-in for competition, and on items with
+  one coin of margin, which is most of the basket, nobody can offer a better price
+  to get ahead.
 - **No price impact.** Your own buying is assumed not to move the price. At 10%
-  participation that is roughly defensible; at 50% it is not, which is part of
-  why out-of-sample collapses there.
-- **Two-sided daily data starts in 2025.** Earlier years exist in
+  participation that is roughly defensible; at 50% it is not.
+- **Two-sided daily data for nearly every item starts in September 2025.** Earlier
+  years exist in
   `daily_prices_weirdgloop` but carry a single price with no instant-buy /
   instant-sell split, so a spread-paying backtest cannot honestly run on them.
 - **The swing result rests on one execution assumption.** `patient` assumes
-  every limit order fills within the day. The anti-trap cap bounds the damage
-  but does not eliminate the assumption.
+  every limit order fills within the day, up to 10% of that day's flow. The guards
+  against freak days bound the damage but do not eliminate the assumption.

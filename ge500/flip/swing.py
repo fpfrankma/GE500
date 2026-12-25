@@ -1,13 +1,13 @@
 """Position trading over daily bars — the lane that can absorb real capital.
 
 Market making (see `backtest.py`) saturates: measured out-of-sample it earns
-about 71k gp/hour and stops improving once roughly 28M gp is deployed, because
-the binding constraints are the eight Grand Exchange offer slots and the
-four-hour buy limits, not your bankroll. No amount of gold raises that number.
+about 107k gp/hour (docs/FLIPPING.md) and stops improving once a few million gp
+are deployed, because the binding constraints are the eight Grand Exchange offer
+slots and the four-hour buy limits, not your bankroll. No amount of gold raises that number.
 
 To deploy billions you have to hold positions for days and earn a directional
 return rather than a spread. That is a different strategy with a different risk
-profile, and this module tests it over 5.5 years of daily history.
+profile, and this module tests it over the daily history that has prices for both sides.
 
 Execution is modelled pessimistically by default: `cross_spread=True` buys at the
 instant-buy benchmark and sells at the instant-sell benchmark, so every round
@@ -70,6 +70,12 @@ class SwingParams:
     # without removing the item.
     max_capture_vs_typical: float = 2.0
 
+    # The same for the price itself. On 2026-03-21 a thousand Antifire mix(1), worth about 230 gp each, changed
+    # hands at 287,000. An order that was standing there fills at its own price, not at that one. So a sale gets at
+    # most this many times the item's median price of the last week, and a purchase above that doesn't happen.
+    # Below it the simulation gets no help either: it pays at least the median divided by this.
+    max_jump: float = 2.0
+
     # Two-sided days an item must already have behind it before it may be bought. Counted as of each day,
     # so an item that later goes quiet is still in the running while it trades.
     min_history_days: int = 60
@@ -82,7 +88,12 @@ class SwingParams:
                 f"execution at {self.execution}")
 
 
-def load_daily(conn, start: str = "2025-01-01") -> pd.DataFrame:
+# From here on the daily history has both prices for nearly every item. Before it there are only 130 to 520 of
+# about 3,900, so a test that starts earlier hardly trades, and its yearly return is spread over empty months.
+BOTH_SIDES_FROM = "2025-09-01"
+
+
+def load_daily(conn, start: str = BOTH_SIDES_FROM) -> pd.DataFrame:
     """Daily two-sided bars of every item, also of those that stopped trading later (see min_history_days).
 
     The window starts in 2025 because that is when two-sided daily coverage
@@ -140,8 +151,10 @@ def build_signals(df: pd.DataFrame, p: SwingParams) -> pd.DataFrame:
     with np.errstate(invalid="ignore", divide="ignore"):
         df["z"] = np.where(sd > 0, (prev - ma) / sd, np.nan)
     df["ret_lb"] = prev / prev.groupby(df["item_id"]).shift(p.lookback) - 1.0
+    # The usual day, not the average one: a single freak day must not make a dead item look busy for a month.
     df["liq"] = g["value"].shift(1).groupby(df["item_id"]).transform(
-        lambda s: s.rolling(p.lookback, min_periods=5).mean())
+        lambda s: s.rolling(p.lookback, min_periods=5).median())
+    df["usual"] = prev.groupby(df["item_id"]).transform(lambda s: s.rolling(7, min_periods=3).median())
     df["vol_units"] = g[["hv", "lv"]].shift(1).sum(axis=1)
     # Trailing typical spread, shifted, so today's blowout cannot justify itself.
     spread_pct = (df["hi"] - df["lo"]) / df["lo"]
@@ -175,6 +188,15 @@ def _prices(bar, p: SwingParams) -> tuple[float, float]:
     typ = float(typ) if np.isfinite(typ) and typ > 0 else 0.0
     allowed = mid * (typ * p.max_capture_vs_typical) / 2.0
     return max(lo, mid - allowed), min(hi, mid + allowed)
+
+
+def _held_to_usual(bar, buy: float, sell: float, p: SwingParams) -> tuple[float, float]:
+    """The prices of `_prices` on a day when the item jumps: (0 if a buy order wouldn't fill, what a sale gets)."""
+    usual = float(getattr(bar, "usual", np.nan))
+    if not np.isfinite(usual) or usual <= 0:
+        return buy, sell
+    buy = 0.0 if buy > usual * p.max_jump else max(buy, usual / p.max_jump)
+    return buy, min(sell, usual * p.max_jump)
 
 
 def _capacity(bar, p: SwingParams, side: str) -> float:
@@ -229,7 +251,7 @@ def run(df: pd.DataFrame, capital: float, p: SwingParams) -> dict:
             pos["held"] += 1
             if bar is None:
                 continue                      # nobody traded both ways: nothing to sell into
-            _, px = _prices(bar, p)
+            _, px = _held_to_usual(bar, *_prices(bar, p), p)
             # Decided on what was known last night: the price this position could have been sold for on the last
             # day it traded. Today's average is only known when today is over, so it can't be the reason to sell.
             known = pos["known_px"]
@@ -267,7 +289,7 @@ def run(df: pd.DataFrame, capital: float, p: SwingParams) -> dict:
                 iid = int(cand.item_id)
                 if iid in positions:
                     continue
-                px, sell_px = _prices(cand, p)
+                px, sell_px = _held_to_usual(cand, *_prices(cand, p), p)
                 if px <= 0:
                     continue
                 # Three independent caps, all real: the four-hour buy limit, the
