@@ -1,7 +1,7 @@
 """Finders for the three deep-dive research stories (Bond, combat styles, market shocks).
 
 These carry event-study evidence, so their causal language is upgraded from
-"NOT ESTABLISHED" to "ASSOCIATION MEASURED" — meaning the move around a
+"NOT ESTABLISHED" to "ASSOCIATION MEASURED" when events were studied — meaning the move around a
 pre-scheduled date is large relative to the series' own history, a mechanism
 was stated in advance, and confounders are listed. That is still not proof.
 """
@@ -24,6 +24,16 @@ log = logging.getLogger(__name__)
 STYLES = ["Melee Equipment", "Ranged Equipment", "Magic Equipment"]
 ASSOCIATION = ("ASSOCIATION MEASURED — event study around a date fixed by Jagex, "
                "with confounders listed. Not proof of cause.")
+
+
+def _causal(studied: int, calendar: pd.DataFrame) -> str:
+    """What may be said about cause: only as much as was measured."""
+    if not studied:
+        return "NOT ESTABLISHED — no dated event was studied."
+    if calendar.empty:
+        return ("ASSOCIATION MEASURED — event study around a date fixed by Jagex. No update calendar is loaded, so "
+                "other updates of the same days aren't listed. Not proof of cause.")
+    return ASSOCIATION
 
 
 def _pct(x, digits=1):
@@ -116,7 +126,7 @@ def find_bond_deep_dive(d: ResearchData) -> list[Story]:
         charts=["bond_price.png", "bond_real_terms.png", "bond_yearly.png",
                 "bond_events.png"],
         confidence="HIGH", provenance="RECONSTRUCTED",
-        causal_claim=ASSOCIATION,
+        causal_claim=_causal(len(reactions), cal),
         window=(str(bond.index[0].date()), str(bond.index[-1].date())),
         window_rationale=("Bond history restricted to the GE500 publication window so "
                           "every comparison shares a start date."),
@@ -159,6 +169,7 @@ def find_combat_style_analysis(d: ResearchData) -> list[Story]:
                 row[f"{style}_z7"] = res.z_scores.get("7d")
         reactions.append(row)
     reactions_df = pd.DataFrame(reactions)
+    nex = ES.week_of(d, ES.NEX, STYLES)
 
     mean_abn = {}
     for style in STYLES:
@@ -194,6 +205,7 @@ def find_combat_style_analysis(d: ResearchData) -> list[Story]:
             "spread_pp": (best["total_return"] - worst["total_return"]) * 100,
             "mean_abnormal_7d_around_gear_releases": mean_abn,
             "event_reactions": reactions_df.to_dict("records"),
+            "nex_week": nex,
             "note": ("Style indices contain the weapons and body armour built for that "
                      "style. Jewellery, capes, boots, gloves and shields sit in a "
                      "separate accessories sector and are NOT counted here."),
@@ -206,7 +218,7 @@ def find_combat_style_analysis(d: ResearchData) -> list[Story]:
         charts=["styles_longrun.png", "styles_events.png", "styles_yearly.png",
                 "styles_constituents.png"],
         confidence="HIGH", provenance="RECONSTRUCTED",
-        causal_claim=ASSOCIATION,
+        causal_claim=_causal(len(nex) + int(sum(f"{STYLES[0]}_7d" in r for r in reactions)), cal),
         window=(str(d.start.date()), str(d.end.date())),
         window_rationale="Full published history; all three styles measured over the identical window.",
     )]
@@ -241,8 +253,14 @@ def find_market_shocks(d: ResearchData) -> list[Story]:
         if len(shocks) == 8:
             break
 
-    by_cat = ES.aggregate_by_category(ES.study_many(ge, cal, benchmark=ew), "7d")
+    # Gear against the typical item: the question is whether an update type reprices gear.
+    studied = ES.study_many(d.gear(), cal, benchmark=ew)
+    by_cat = ES.aggregate_by_category(studied, "7d")
     worst = shocks[0]
+    spread = ("" if len(by_cat) < 2 else
+              f" In the week of {len(studied)} verified updates, gear's return against the typical item averaged "
+              f"from {_pct(by_cat['mean_reaction'].min(), 2)} ({by_cat.iloc[0]['category']}) to "
+              f"{_pct(by_cat['mean_reaction'].max(), 2)} ({by_cat.iloc[-1]['category']}) by type of update.")
 
     score = StoryScore(magnitude=M.scale(worst["return_7d"], 0.2), rarity=97.0,
                        breadth=75.0, persistence=60.0, importance=92.0,
@@ -254,20 +272,22 @@ def find_market_shocks(d: ResearchData) -> list[Story]:
                        "the week it happened"),
         summary=(f"The largest weekly move in the published record is "
                  f"{_pct(worst['return_7d'])} over {worst['window_start']} to "
-                 f"{worst['window_end']}. Across {len(cal)} verified update dates, "
-                 f"reactions differ sharply by update type."),
+                 f"{worst['window_end']}.{spread}"),
         why_interesting=("Each shock is matched against Jagex's own release calendar, "
                          "with every competing update in the same week listed so no "
-                         "single one gets credit it has not earned."),
+                         "single one gets credit it has not earned." if len(cal) else
+                         "The weeks are ranked by size. No update calendar is loaded, so nothing "
+                         "is said about what caused them."),
         score=score,
         evidence={
             "shocks": shocks,
             "reaction_by_category_7d": by_cat.to_dict("records"),
             "calendar_events": len(cal),
             "calendar_verified": int(cal["verified"].sum()),
+            "nex_week": ES.week_of(d, ES.NEX, STYLES),
             "method": ("z-score compares each window's return to every same-length "
-                       "window in the index's own history; abnormal return is measured "
-                       "against GE500 Equal Weight."),
+                       "window in the index's own history. The reaction by category is the mean "
+                       "of the equipment sector indices minus GE500 Equal Weight."),
         },
         follow_ups=[
             "Do boss releases reliably reprice gear downward across all events?",
@@ -276,7 +296,7 @@ def find_market_shocks(d: ResearchData) -> list[Story]:
         ],
         charts=["shocks_timeline.png", "shocks_category.png", "shock_nex.png"],
         confidence="HIGH", provenance="RECONSTRUCTED",
-        causal_claim=ASSOCIATION,
+        causal_claim=_causal(len(studied), cal),
         window=(str(d.start.date()), str(d.end.date())),
         window_rationale="Full published history; shock windows are the measured extremes, de-clustered by 21 days.",
     )]

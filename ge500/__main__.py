@@ -304,9 +304,14 @@ def main(argv: list[str] | None = None) -> int:
                     if not args.story:
                         print("--story is required for `research script`", file=sys.stderr)
                         return 2
+                    from ge500.research.production import ClaimsNotMet
                     from ge500.research.run import script as build_script
 
-                    out = build_script(conn, args.story)
+                    try:
+                        out = build_script(conn, args.story)
+                    except ClaimsNotMet as exc:
+                        print(exc, file=sys.stderr)
+                        return 1
                     print(f"production files written to {out}")
             return 0
 

@@ -157,3 +157,28 @@ def nearest_events(events: pd.DataFrame, date: pd.Timestamp,
     near["days_from_market_date"] = (near["date"] - date).dt.days
     return near.sort_values("days_from_market_date")[
         ["date", "title", "category", "verified", "days_from_market_date"]]
+
+
+NEX = pd.Timestamp("2022-01-05")
+
+
+def week_of(d, date: pd.Timestamp, names: list[str]) -> dict[str, dict[str, float]]:
+    """The 7-day return of several indices around one date, also net of GE500 Equal Weight."""
+    bench = d.series("GE500 Equal Weight").rename("GE500 Equal Weight")
+    out = {}
+    for name in names:
+        res = study(d.series(name).rename(name), date, name, benchmark=bench)
+        if res is not None and "7d" in res.windows:
+            out[name] = {"return_7d": res.windows["7d"], "abnormal_7d": res.abnormal.get("7d")}
+    return out
+
+
+def worst_week_began_after_nex(ge: pd.Series) -> bool:
+    """Whether the largest weekly move on record is a fall that set in the day after Nex was released."""
+    weekly = (ge / ge.shift(7) - 1).dropna()
+    if weekly.empty or -weekly.min() < weekly.max():
+        return False
+    start = weekly.idxmin() - pd.Timedelta(days=7)
+    after = NEX + pd.Timedelta(days=1)
+    return (abs((start - NEX).days) <= 1 and ge.asof(NEX) >= 0.995 * ge.asof(NEX - pd.Timedelta(days=1))
+            and ge.asof(after) < ge.asof(NEX))

@@ -97,7 +97,7 @@ def key_numbers(d: ResearchData, story: Story) -> pd.DataFrame:
         if not real_ge.empty:
             add("GE500 deflated by the Bond", _pct(float(real_ge.iloc[-1] - 1)),
                 "GE500 divided by the Bond price, both rebased to 1.0 at the start.",
-                span, "RECONSTRUCTED")
+                f"{real_ge.index[0].date()} to {real_ge.index[-1].date()}", "RECONSTRUCTED")
 
     ge_dd, peak, trough = M.max_drawdown(ge)
     add("GE500 maximum drawdown", _pct(ge_dd),
@@ -112,8 +112,30 @@ def key_numbers(d: ResearchData, story: Story) -> pd.DataFrame:
             f"{latest['pct_up'] * 100:.0f}%",
             f"Share of the {int(latest['n_comparable'])} constituents with a comparable "
             "price on consecutive days that rose.",
-            str(d.breadth.index[-1].date()), "OBSERVED")
+            str(d.breadth.index[-1].date()),
+            d.tier_for("GE500", d.breadth.index[-1], d.breadth.index[-1]))
     return pd.DataFrame(rows)
+
+
+def figures(story: Story, checks=()) -> pd.DataFrame:
+    """Every single figure behind a story and its checks, one per row, so that whatever a script or a chart quotes
+    can be looked up."""
+    rows: list[dict] = []
+
+    def walk(source, path, value):
+        if isinstance(value, dict):
+            for k, v in value.items():
+                walk(source, f"{path}.{k}" if path else str(k), v)
+        elif isinstance(value, (list, tuple)):
+            for i, v in enumerate(value, start=1):
+                walk(source, f"{path}.{i}" if path else str(i), v)
+        else:
+            rows.append({"source": source, "figure": path, "value": value})
+
+    walk("story", "", story.evidence)
+    for c in checks:
+        walk(c.name, "", c.numbers)
+    return pd.DataFrame(rows, columns=["source", "figure", "value"])
 
 
 # --------------------------------------------------------------------------------
@@ -147,6 +169,7 @@ def build(d: ResearchData, story: Story, out_root: Path = OUT_ROOT) -> Path:
 
     numbers = key_numbers(d, story)
     numbers.to_csv(out / "numbers.csv", index=False)
+    figures(story).to_csv(out / "figures.csv", index=False)
 
     timeline = _timeline(d, story)
     timeline.to_csv(out / "timeline.csv", index=False)
@@ -203,10 +226,21 @@ def _timeline(d: ResearchData, story: Story) -> pd.DataFrame:
     else:
         joined = (near.groupby("market_date")
                       .apply(lambda g: "; ".join(
-                          f"{r.title} ({r.update_date}, {r.days_after_market_date:+d}d)"
-                          for r in g.itertuples()), include_groups=False))
+                          _update(r) for r in g.itertuples()), include_groups=False))
         table["candidate_updates_within_45d"] = table["date"].map(joined).fillna("none within 45 days")
     return table
+
+
+def _update(r) -> str:
+    """One update in the timeline, marked when its date wasn't checked or is only known to the month."""
+    exact = str(r.date_precision).lower() == "day"
+    when = f"{r.update_date}, {r.days_after_market_date:+d}d" if exact else f"{str(r.update_date)[:7]}, month precision"
+    return f"{r.title} ({when}{'' if r.verified else ', unverified'})"
+
+
+def _numbered(options: list[tuple[str, bool]]) -> str:
+    """The options that the numbers of this packet support, numbered."""
+    return "\n".join(f"{i}. {text}" for i, text in enumerate((t for t, ok in options if ok), start=1))
 
 
 def _story_brief(d: ResearchData, story: Story, numbers: pd.DataFrame,
@@ -273,11 +307,11 @@ def _brief(d: ResearchData, story: Story, numbers: pd.DataFrame,
         bond = d.bond[d.bond.index >= d.start].dropna()
         bt = M.pct_change(bond)
         real = M.deflate(ge, bond)
-        bond_line = (f"The Old School Bond went from {bond.iloc[0]:,.0f} gp to "
-                     f"{bond.iloc[-1]:,.0f} gp over the same window, {_pct(bt)}.")
+        bond_line = (f"The Old School Bond went from {bond.iloc[0]:,.0f} gp to {bond.iloc[-1]:,.0f} gp "
+                     f"between {bond.index[0].date()} and {bond.index[-1].date()}, {_pct(bt)}.")
         if not real.empty:
-            real_line = (f"Deflated by the Bond, GE500 is {_pct(float(real.iloc[-1] - 1))} "
-                         f"and even {best_name} — the strongest sector in nominal gp — is "
+            real_line = (f"Deflated by the Bond over those days, GE500 is {_pct(float(real.iloc[-1] - 1))} "
+                         f"and {best_name} — the strongest sector in nominal gp — is "
                          f"{_pct(float(M.deflate(d.series(best_name), bond).iloc[-1] - 1))}.")
 
     chart_block = "\n".join(
@@ -300,11 +334,36 @@ def _brief(d: ResearchData, story: Story, numbers: pd.DataFrame,
     sector_block = "\n".join(
         f"| {name} | {_pct(val)} |" for name, val in sector_rows)
 
+    bond_up = not d.bond.empty and bt > 0
+    supply = [v for k, v in sector_rows if k in SUPPLY_SECTORS]
+    gear = [v for k, v in sector_rows if k in EQUIPMENT_SECTORS]
+    apart = bool(supply and gear) and min(supply) > max(gear)
+    hooks = _numbered([
+        ("\"Everything you burn in RuneScape got more expensive. Everything you equip didn't.\"",
+         bool(supply and gear) and min(supply) > 0 >= max(gear)),
+        (f"\"Over the last {years:.0f} years, what you use up in RuneScape went {_pct(sup_t, 0)}. What you equip went "
+         f"{_pct(eq_t, 0)}.\"", True),
+        (f"\"The GE500 says the market fell {_abs_pct(ge_t)}. Count every item in it equally and it rose "
+         f"{_abs_pct(ew_t)}. Both are true.\"", ge_t < 0 < ew_t),
+        (f"\"A Bond cost {bond.iloc[0]:,.0f} gp in {bond.index[0].year}. In {bond.index[-1]:%B %Y} it cost "
+         f"{bond.iloc[-1]:,.0f}. Here's what that did to everything else.\"" if bond_up else "", bond_up),
+        (f"\"I built an index of 500 RuneScape items and tracked it for {years:.0f} years.\"", True)])
+    titles = _numbered([
+        (f"OSRS Supplies Went {_pct(sup_t, 0)}, Gear {_pct(eq_t, 0)}", True),
+        ("The Hidden Split in RuneScape's Economy", apart),
+        ("Why Your Supplies Cost More But Your Gear Doesn't", sup_t > 0 >= eq_t),
+        (f"I Tracked 500 OSRS Items For {years:.0f} Years — Here's What Happened", True),
+        (f"The GE500 Fell {_abs_pct(ge_t)}. Weighted Equally, It Rose {_abs_pct(ew_t)}.", ge_t < 0 < ew_t),
+        (f"What {years:.0f} Years Of Grand Exchange Data Actually Shows", True),
+        ("OSRS Gear Is Not Holding Its Value", eq_t < 0),
+        ("The Real Cost Of Playing OSRS, Measured", True),
+        ("Your GP Is Worth Less Than You Think", bond_up)])
+    directions = "moved in opposite directions" if sup_t * eq_t < 0 else "moved by very different amounts"
+
     return f"""# Research brief — {story.title_concept}
 
 Generated by `python -m ge500 research packet`. Every number below is computed
-from the GE500 database. Nothing here is model-generated, and no figure appears
-in this document that is not also in `numbers.csv`.
+from the GE500 database. Nothing here is model-generated.
 
 **Story score:** {story.score.total}/100 · **Confidence:** {story.confidence} ·
 **Provenance:** {story.provenance} · **Causal claim:** {story.causal_claim}
@@ -325,7 +384,7 @@ Use this only if the numbers below still support it when you write the script.
 ## Core finding
 
 Over {years:.1f} years of GE500 history, the two halves of the OSRS economy that
-players interact with most moved in opposite directions. An unweighted average of
+players interact with most {directions}. An unweighted average of
 the five **supply** sector indices — herbs, food and potions, runes and ammunition,
 raw materials, skilling supplies — returned **{_pct(sup_t)}**. An unweighted average
 of the four **equipment** sector indices — melee, ranged, magic and accessories —
@@ -334,7 +393,7 @@ returned **{_pct(eq_t)}**. The gap is **{gap_pp:.1f} percentage points**.
 The same split shows up in the headline index. GE500, which weights items by how
 much trading value flows through them, returned **{_pct(ge_t)}**. GE500 Equal
 Weight, which holds the identical 500 constituents but counts each once, returned
-**{_pct(ew_t)}**. The weighting choice alone flips the sign of the seven-year answer.
+**{_pct(ew_t)}**.{" The weighting choice alone flips the sign of the answer." if ge_t * ew_t < 0 else ""}
 
 {bond_line} {real_line}
 
@@ -344,12 +403,12 @@ Weight, which holds the identical 500 constituents but counts each once, returne
 
 Players generally expect the opposite of this. The intuition is that consumables
 are cheap and stay cheap while powerful gear holds its value. The data says the
-consumables you burn every trip got substantially more expensive, while the gear
-you save up for did not.
+consumables you burn every trip went {_pct(sup_t)}, and the gear you save up for
+{_pct(eq_t)}.
 
 Two practical consequences, both stated as what the data shows rather than advice:
 
-1. The cost of *doing* content rose faster than the cost of *equipping* for it.
+1. The cost of *doing* content rose {"faster" if gap_pp > 0 else "more slowly"} than the cost of *equipping* for it.
 2. A gp balance held since {d.start.year} buys less of nearly everything in this
    dataset, and the Bond comparison suggests the shortfall is larger than nominal
    prices imply.
@@ -393,26 +452,13 @@ Best: **{best_name} {_pct(best_val)}**. Worst: **{worst_name} {_pct(worst_val)}*
 
 ## Hook options
 
-1. "Everything you burn in RuneScape got more expensive. Everything you equip didn't."
-2. "Over the last {years:.0f} years, RuneScape's supply prices and gear prices went in opposite directions — by {gap_pp:.0f} percentage points."
-3. "The GE500 says the market fell {_abs_pct(ge_t)}. The typical item in that same index rose {_abs_pct(ew_t)}. Both are true."
-4. "A Bond cost {d.bond[d.bond.index >= d.start].iloc[0]:,.0f} gp in {d.start.year}. It costs {d.bond.iloc[-1]:,.0f} now. Here's what that did to everything else."
-5. "I built an index of 500 RuneScape items and tracked it for {years:.0f} years. The result is not what players assume."
+{hooks}
 
 ---
 
 ## Title options
 
-1. OSRS Supplies Doubled While Gear Went Nowhere
-2. The Hidden Split in RuneScape's Economy
-3. Why Your Supplies Cost More But Your Gear Doesn't
-4. I Tracked 500 OSRS Items For {years:.0f} Years — Here's What Happened
-5. RuneScape's Economy Has Been Quietly Splitting In Two
-6. The GE500 Fell {_abs_pct(ge_t)}. Most Items Rose. Both Are True.
-7. What {years:.0f} Years Of Grand Exchange Data Actually Shows
-8. OSRS Gear Is Not Holding Its Value
-9. The Real Cost Of Playing OSRS, Measured
-10. Your GP Is Worth Less Than You Think
+{titles}
 
 Every one of these is supported by a number in this packet. Do not sharpen any of
 them past what the data says.
@@ -499,8 +545,8 @@ If any of these defeats the headline, change the headline.
    size of that gap cannot be measured. Every long-run figure here inherits it.
 3. **Group averages are a choice.** "Supplies" and "equipment" are unweighted
    means of sector indices we defined. A different sector taxonomy would give a
-   different number, though the direction is robust across all nine sectors
-   individually — check the per-sector table before defending this.
+   different number. {"Each supply sector rose more than any equipment sector" if apart else "Not every supply sector rose more than every equipment sector"} — check the per-sector table before
+   defending this.
 4. **Nominal versus real.** Almost every headline figure is in gp. If gp itself
    lost value, "supplies rose" partly means "gp fell". The Bond-deflated series
    is included precisely so the video does not have to pretend otherwise.
@@ -534,7 +580,8 @@ Story slug: `{story.slug}`  ·  score {story.score.total}/100  ·  confidence {s
 | File | Purpose |
 | --- | --- |
 | `research_brief.md` | The full brief: finding, key numbers, video structure, titles, thumbnails, counterarguments. Start here. |
-| `numbers.csv` | Every statistic with its exact definition, date range and provenance. |
+| `numbers.csv` | The market's main statistics with their exact definition, date range and provenance. |
+| `figures.csv` | Every figure behind this story (and, after `research script`, its checks), one per row. |
 | `timeline.csv` | Dates where the data changed, plus candidate update dates near them. |
 | `sources.md` | Where the underlying data comes from and how to reproduce it. |
 | `story.json` | Machine-readable story record including the score breakdown. |
@@ -542,7 +589,7 @@ Story slug: `{story.slug}`  ·  score {story.score.total}/100  ·  confidence {s
 
 ## Rules for using this packet
 
-1. **Every number in the video must come from `numbers.csv`.** Do not recompute,
+1. **Every number in the video must come from `numbers.csv` or `figures.csv`.** Do not recompute,
    round differently, or restate a figure from memory.
 2. **Do not turn a correlation into a cause.** The timeline lists updates near
    market moves; it does not claim they caused anything, and rows marked

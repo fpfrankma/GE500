@@ -45,8 +45,8 @@ def packet(conn: psycopg.Connection, slug: str, out_dir: Path = OUT_ROOT) -> Pat
 
 def script(conn: psycopg.Connection, slug: str, out_dir: Path = OUT_ROOT) -> Path:
     """Build (or refresh) the packet, run due diligence, then emit the shooting
-    script. Verification always runs first so a refuted claim cannot reach a
-    script unchallenged."""
+    script. The checks run first, and a script whose fixed sentences they contradict
+    isn't written (production.ClaimsNotMet)."""
     from ge500.research import due_diligence as DD
     from ge500.research import production
 
@@ -58,8 +58,8 @@ def script(conn: psycopg.Connection, slug: str, out_dir: Path = OUT_ROOT) -> Pat
     if slug not in production.BEAT_SHEETS:
         raise ValueError(f"no beat sheet for {slug!r}; available: "
                          f"{', '.join(production.BEAT_SHEETS)}")
-    build(d, match, out_dir)                      # packet: charts, numbers, brief
     checks = DD.run_all(d, conn)
+    build(d, match, out_dir)                      # packet: charts, numbers, brief
     return production.render(d, match, checks, out_dir / slug)
 
 

@@ -74,8 +74,10 @@ def supplies_vs_equipment(d: ResearchData, out: Path) -> ChartRecord:
     return ChartRecord(
         name, "Supplies vs equipment",
         "Two unweighted averages of sector indices, each rebased to 100 at the start.",
-        "The two lines separate steadily and never re-converge.",
-        "That supply prices and equipment prices moved in opposite directions.",
+        f"Supplies end at {sup.iloc[-1]:.0f}, equipment at {eq.iloc[-1]:.0f}.",
+        "That supply prices and equipment prices moved in opposite directions."
+        if (sup.iloc[-1] - 100) * (eq.iloc[-1] - 100) < 0 else
+        "That supply prices and equipment prices moved by different amounts.",
         "RECONSTRUCTED until Sep 2026, OBSERVED after",
         "Averages of sector indices, not traded-value-weighted aggregates.")
 

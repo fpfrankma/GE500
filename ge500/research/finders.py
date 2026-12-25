@@ -157,8 +157,9 @@ def find_group_divergence(d: ResearchData) -> list[Story]:
                  f"an unweighted average of the four equipment sector indices moved "
                  f"{_pct(eq_total)} — a gap of {gap * 100:.1f} percentage points."),
         why_interesting=("The two halves of the economy players interact with most — the "
-                         "things you consume and the things you equip — moved in opposite "
-                         "directions for seven years."),
+                         "things you consume and the things you equip — "
+                         + ("moved in opposite directions" if sup_total * eq_total < 0 else "moved by very different amounts")
+                         + f" over {years:.0f} years."),
         score=score,
         evidence={
             "supplies_return": sup_total, "equipment_return": eq_total,
@@ -205,7 +206,8 @@ def find_index_vs_equal_weight(d: ResearchData) -> list[Story]:
     return [Story(
         slug="headline-vs-typical-item",
         category="divergence",
-        title_concept=("The GE500 fell while the typical RuneScape item rose"),
+        title_concept=("The GE500 fell while the typical RuneScape item rose" if ge_total < 0 < ew_total else
+                       f"GE500 {_pct(ge_total)}, its equally weighted twin {_pct(ew_total)}"),
         summary=(f"GE500 returned {_pct(ge_total)} between {d.start.date()} and "
                  f"{d.end.date()} while GE500 Equal Weight — the same constituents, "
                  f"weighted equally — returned {_pct(ew_total)}, a gap of "
@@ -213,8 +215,8 @@ def find_index_vs_equal_weight(d: ResearchData) -> list[Story]:
                  f"{corr:.2f}."),
         why_interesting=("The two indices hold identical items. The only difference is "
                          "whether an item counts by how much trading value flows through "
-                         "it or counts once. That single choice reverses the sign of the "
-                         "seven-year answer."),
+                         "it or counts once."
+                         + (" That single choice reverses the sign of the answer." if ge_total * ew_total < 0 else "")),
         score=score,
         evidence={
             "ge500_return": ge_total, "equal_weight_return": ew_total,
@@ -395,7 +397,7 @@ def find_breadth_divergences(d: ResearchData) -> list[Story]:
                     "Is the equal-weight index a better guide on those days?"],
         charts=["breadth_vs_index.png"],
         confidence="HIGH",
-        provenance="OBSERVED",
+        provenance=d.tier_for("GE500", d.breadth.index.min(), d.breadth.index.max()),
         window=(str(d.breadth.index.min().date()), str(d.breadth.index.max().date())),
         window_rationale="Every day for which market breadth is measurable on a full cross-section.",
     )]
@@ -487,13 +489,13 @@ def find_item_stories(d: ResearchData) -> list[Story]:
                 "share_of_negative_contribution": share,
                 "top_negative": contrib.head(10).to_dict("records"),
                 "top_positive": contrib.tail(10).iloc[::-1].to_dict("records"),
-                "method": ("Daily contribution is prior-day weight times daily return, "
+                "method": ("Daily contribution is what the item moved the index by that day, "
                            "summed over the window. Summing daily contributions is a "
                            "first-order approximation of cumulative attribution."),
             },
             follow_ups=["Is the item's decline idiosyncratic or sector-wide?"],
             charts=["contribution_waterfall.png"],
-            confidence="HIGH", provenance="OBSERVED",
+            confidence="HIGH", provenance=d.tier_for("GE500", d.end - pd.Timedelta(days=90), d.end),
             window=(str((d.end - pd.Timedelta(days=90)).date()), str(d.end.date())),
             window_rationale="Trailing 90 days, the window for which per-item contributions are stored.",
         ))

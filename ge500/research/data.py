@@ -56,6 +56,12 @@ class ResearchData:
             return self.values[self.HEADLINE].dropna().index.max()
         return self.values.index.max()
 
+    def gear(self) -> pd.Series:
+        """Unweighted mean of the equipment sector indices, each from 1.0 at the first shared date."""
+        cols = [c for c in EQUIPMENT_SECTORS if c in self.values.columns]
+        frame = self.values[cols].dropna()
+        return (frame / frame.iloc[0]).mean(axis=1).rename("Equipment") if len(frame) else pd.Series(dtype=float)
+
     def series(self, name: str) -> pd.Series:
         return self.values[name].dropna()
 

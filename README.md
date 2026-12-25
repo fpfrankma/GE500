@@ -125,7 +125,9 @@ uncapped, the top item averaged 10.9% and the effective number ≈ 38.
 
 **Research guardrails.** Nine due-diligence checks are written to break claims
 and return SUPPORTED, WEAKENED or REJECTED; the Bond-tax hypothesis above was
-rejected outright. Causal language is capped at "association measured, not proof", and
+rejected outright. Every verdict follows from the numbers. A video script lists the
+facts its fixed sentences rest on, and isn't written when the data stops showing
+one of them. Causal language is capped at "association measured, not proof", and
 update dates are context rather than evidence. The two price sources are never
 silently merged: the same methodology run on each correlates 0.776 in daily
 returns over 286 overlapping days, so they are chained once, at a documented

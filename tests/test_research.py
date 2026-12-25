@@ -562,7 +562,7 @@ class TestShootingScripts:
             for bad in ("n/a%", "{", "}", "XXPLACEHOLDER"):
                 assert bad not in text, f"{bad!r} leaked into {path.name}"
             # standalone tokens only: "nan" also appears inside "financial"
-            for token in (r"nan", r"None", r"n/a"):
+            for token in (r"\bnan\b", r"\bNone(?!\.| of )\b", r"\bn/a\b"):
                 assert not re.search(token, text), f"{token} leaked into {path.name}"
 
     def test_verification_report_leads_with_refuted_claims(self, built):

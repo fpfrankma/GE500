@@ -9,12 +9,14 @@ import numpy as np
 import pandas as pd
 
 from ge500.research import charts as C
+from ge500.research import due_diligence as DD
 from ge500.research import event_study as ES
 from ge500.research import events as EV
 from ge500.research import metrics as M
 from ge500.research.data import ResearchData
 from ge500.research.finders_deep import STYLES
 from ge500.research.model import Story
+from ge500.research.packet import _numbered
 
 log = logging.getLogger(__name__)
 plt = C.plt
@@ -63,8 +65,9 @@ def bond_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
     records.append(C.ChartRecord(
         C._save(fig, out, "bond_real_terms.png"), "Nominal vs Bond-denominated",
         "GE500 in gp, the Bond in gp, and GE500 divided by the Bond.",
-        "In Bond terms the goods market falls far more than the gp chart suggests.",
-        "That gp-denominated prices understate the change in purchasing power.",
+        f"Over the same days GE500 moves {_pct(float(ge.asof(real.index[-1]) / ge.asof(real.index[0]) - 1))} in gp and "
+        f"{_pct(float(real.iloc[-1] - 1))} in Bonds.",
+        "That prices in gp and prices in Bonds tell different stories.",
         "RECONSTRUCTED",
         "The Bond is a gp-denominated benchmark, not an exchange rate."))
 
@@ -78,9 +81,10 @@ def bond_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
     records.append(C.ChartRecord(
         C._save(fig, out, "bond_yearly.png"), "Bond by calendar year",
         "Year-on-year change in the Bond's gp price.",
-        "2023 and 2024 do most of the work; 2026 to date is negative.",
-        "That the rise is concentrated, not a steady trend.",
-        "RECONSTRUCTED", "Partial years are included and labelled in numbers.csv."))
+        f"The largest rise is {int(yearly.loc[yearly['return'].idxmax(), 'year'])}, the largest fall or smallest rise "
+        f"{int(yearly.loc[yearly['return'].idxmin(), 'year'])}.",
+        "How the change is spread over the years.",
+        "RECONSTRUCTED", "Partial years are included; figures.csv marks them (calendar_years)."))
 
     fig, ax = plt.subplots(figsize=(11, 5))
     for label, date, colour in [("GE Tax 2021-12-09", "2021-12-09", C.BLUE),
@@ -101,8 +105,8 @@ def bond_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
     records.append(C.ChartRecord(
         C._save(fig, out, "bond_events.png"), "Event windows",
         "Bond price in the 30 days before and 60 days after three verified events.",
-        "The GE tax window falls sharply; the two real-money price events rise.",
-        "The direction and speed of the market reaction around each date.",
+        "How each line moves after day 0, and that it was often already moving before.",
+        "The direction and speed of the move around each date, not its cause.",
         "RECONSTRUCTED",
         "Other updates landed in the same weeks — see the confounder table."))
     return records
@@ -120,11 +124,13 @@ def style_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
     ax.axhline(100, color=C.DIM, lw=0.8, ls="--")
     C._style(ax, "The three combat style gear indices, rebased to 100", "index")
     ax.legend(facecolor=C.BG, edgecolor=C.GRID, labelcolor=C.FG, fontsize=9)
+    rebased = pd.DataFrame({s: d.series(s) / d.series(s).iloc[0] for s in STYLES}).dropna()
+    below = float((rebased.idxmin(axis=1) == STYLES[0]).mean())
     records.append(C.ChartRecord(
         C._save(fig, out, "styles_longrun.png"), "Three styles since inception",
         "Melee, Ranged and Magic equipment indices on a common base.",
-        "Melee sits below the other two for most of the record.",
-        "That the styles are priced very differently by the market.",
+        f"Melee is the lowest of the three on {below * 100:.0f}% of the days.",
+        "How differently the market has priced the styles.",
         "RECONSTRUCTED / OBSERVED",
         "Accessories (jewellery, capes, boots, gloves, shields) are a separate sector."))
 
@@ -141,7 +147,7 @@ def style_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
             res = ES.study(s, r.date, r.title, benchmark=ew)
             entry[style] = (res.abnormal.get("7d") if res else None)
         rows.append(entry)
-    table = pd.DataFrame(rows).dropna(subset=STYLES, how="all")
+    table = pd.DataFrame(rows, columns=["event", "date", *STYLES]).dropna(subset=STYLES, how="all")
     if not table.empty:
         fig, ax = plt.subplots(figsize=(11, 5.5))
         x = np.arange(len(table))
@@ -161,9 +167,8 @@ def style_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
             C._save(fig, out, "styles_events.png"), "Style reaction to releases",
             "Each style's 7-day return minus the equal-weight index, around verified "
             "boss and combat releases.",
-            "The style that receives the new best-in-slot item behaves differently "
-            "from the other two.",
-            "That releases reprice styles unevenly rather than moving gear as a block.",
+            "Whether the three bars of a release point the same way.",
+            "How evenly or unevenly a release moves the styles.",
             "RECONSTRUCTED",
             "Small sample; several events have other updates in the same week."))
 
@@ -182,10 +187,19 @@ def style_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
     records.append(C.ChartRecord(
         C._save(fig, out, "styles_yearly.png"), "Style returns by year",
         "Each style's calendar-year return.",
-        "Which style led changes from year to year; melee rarely leads.",
-        "That the ranking is not stable, so a single window would mislead.",
-        "RECONSTRUCTED", "Partial years included; see numbers.csv."))
+        f"Melee leads in {int((yr[STYLES].idxmax(axis=1) == STYLES[0]).sum())} of {len(yr)} years.",
+        "Whether the ranking is stable from year to year.",
+        "RECONSTRUCTED", "Partial years are included; figures.csv marks them (calendar_years)."))
     return records
+
+
+def _always_negative(by_cat: pd.DataFrame) -> str:
+    cats = by_cat[by_cat["share_negative"] == 1.0]["category"].tolist() if len(by_cat) else []
+    return f"Negative in every instance: {', '.join(cats)}." if cats else "No type of update is negative in every instance."
+
+
+def _nex_text(week: dict) -> str:
+    return ", ".join(f"{name.split()[0].lower()} {_pct(v['return_7d'])}" for name, v in week.items())
 
 
 def shock_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
@@ -212,11 +226,12 @@ def shock_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
     records.append(C.ChartRecord(
         C._save(fig, out, "shocks_timeline.png"), "Shock timeline",
         "The index with its eight largest weekly windows highlighted.",
-        "Shocks cluster in 2021-22 rather than being spread evenly.",
-        "That the market's most violent period is identifiable and datable.",
+        "By the year they ended in: " + ", ".join(
+            f"{y} {n}" for y, n in pd.Series([p.year for p in picked]).value_counts().sort_index().items()) + ".",
+        "Whether the largest moves cluster in time.",
         "RECONSTRUCTED", "De-clustered so one event cannot occupy several slots."))
 
-    by_cat = ES.aggregate_by_category(ES.study_many(ge, cal, benchmark=ew), "7d")
+    by_cat = ES.aggregate_by_category(ES.study_many(d.gear(), cal, benchmark=ew), "7d")
     if not by_cat.empty:
         fig, ax = plt.subplots(figsize=(10, 5))
         colours = [C.DOWN if v < 0 else C.UP for v in by_cat["mean_reaction"]]
@@ -224,13 +239,13 @@ def shock_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
         for i, (_, r) in enumerate(by_cat.iterrows()):
             ax.text(0, i, f"  n={int(r['events'])}", color=C.DIM, fontsize=8, va="center")
         ax.axvline(0, color=C.DIM, lw=1)
-        C._style(ax, "Mean 7-day abnormal GE500 reaction by update category",
+        C._style(ax, "Mean 7-day return of gear by update category",
                  "percentage points vs equal weight")
         records.append(C.ChartRecord(
             C._save(fig, out, "shocks_category.png"), "Reaction by update type",
-            "Average 7-day abnormal index reaction grouped by the type of update.",
-            "Boss releases are the only category negative in every instance.",
-            "That the type of update matters more than the fact of an update.",
+            "Average 7-day return of the equipment sector indices minus GE500 Equal Weight, by type of update.",
+            _always_negative(by_cat),
+            "How gear moved around each type of update.",
             "RECONSTRUCTED",
             "Sample sizes are small and printed on each bar; economy events include "
             "the GE tax, which is a different mechanism entirely."))
@@ -256,9 +271,9 @@ def shock_charts(d: ResearchData, out: Path) -> list[C.ChartRecord]:
     records.append(C.ChartRecord(
         C._save(fig, out, "shock_nex.png"), "The Nex window",
         "GE500 and the three style indices for 30 days before and 60 days after Nex.",
-        "Melee and Magic fall hard; Ranged barely moves — Nex dropped a ranged "
+        f"The week of the release: {_nex_text(ES.week_of(d, ES.NEX, STYLES))}. Nex dropped a ranged "
         "best-in-slot weapon.",
-        "That the reaction is style-specific in the direction the drop table predicts.",
+        "Whether the styles reacted differently.",
         "RECONSTRUCTED",
         "Nex Changes & Tweaks followed on 12 January, inside the same window."))
     return records
@@ -295,6 +310,29 @@ def bond_brief(d: ResearchData, story: Story, numbers: pd.DataFrame,
         f"- **Notice:** {r.notice}\n- **Supports:** {r.supports}\n"
         f"- **Provenance:** {r.provenance}\n- **Caveat:** {r.caveat}\n" for r in records)
 
+    tax, money = DD.check_bond_tax_seasonality(d), DD.check_bond_realmoney_events(d)
+    years = (bond.index[-1] - bond.index[0]).days // 365
+    nothing_kept_up, up = not e["indices_that_beat_the_bond"], e["total_return"] > 0
+    move, year_before = tax.numbers.get("tax_year_move"), tax.numbers["per_year_dec09_to_jan08"].get(2020)
+    hooks = _numbered([
+        (f"\"In {bond.index[0].year} a Bond cost {e['start_gp']:,.0f} gp. In {bond.index[-1]:%B %Y} it cost "
+         f"{e['end_gp']:,.0f}.\"", True),
+        ("\"This is the only item in RuneScape whose supply is bought with real money.\"", True),
+        ("\"Every index I track lost value against the Bond. Every single one.\"", nothing_kept_up),
+        (f"\"In December 2021 Jagex taxed the Grand Exchange, and the Bond fell {abs(move or 0) * 100:.0f}% in a month. "
+         f"A year earlier, without a tax, it had fallen {abs(year_before or 0) * 100:.0f}% over the same days.\"",
+         move is not None and year_before is not None and year_before < move < 0),
+        ("\"Your bank has not grown. It has shrunk, and I can show you by exactly how much.\"", nothing_kept_up)])
+    titles = _numbered([
+        (f"The Old School Bond, Explained With {years} Years Of Data", True),
+        ("What The Bond Says About RuneScape's Economy", True),
+        ("Your GP Is Worth Less Than You Think", up),
+        (f"The Bond Went Up {_pct(e['total_return'], 0)}. Nothing Else Kept Up.", up and nothing_kept_up),
+        ("RuneScape's Only Real-Money Item, Analysed", True),
+        ("Did The Grand Exchange Tax Move The Bond? I Checked.", True),
+        (f"{years} Years Of Bond Prices In Twelve Minutes", True),
+        ("What Happens To The Bond When Jagex Raises Prices?", True)])
+
     return f"""# Research brief — A financial analysis of the Old School Bond
 
 **Score** {story.score.total}/100 · **Confidence** {story.confidence} ·
@@ -309,7 +347,7 @@ Nothing here is model-generated.
 
 ## Working title
 
-> **"The Old School Bond: {_pct(e['total_return'], 0)} in Seven Years"**
+> **"The Old School Bond: {_pct(e['total_return'], 0)} in {(bond.index[-1] - bond.index[0]).days // 365} Years"**
 
 ---
 
@@ -350,7 +388,7 @@ Two consequences worth stating on camera:
 
 ---
 
-## The three events that move it
+## Three events that could have moved it
 
 | Event | 7-day | 30-day | z / percentile (30d) | Other updates within 10 days |
 | --- | --- | --- | --- | --- |
@@ -360,14 +398,11 @@ Two consequences worth stating on camera:
 
 **Read these carefully.**
 
-- The **GE Tax & Item Sink (9 Dec 2021)** is the standout: the Bond fell sharply over
-  the following month, a bottom-percentile move in its own history. The mechanism is
-  coherent — a 1% sales tax plus an item sink removes gp from circulation, and if gp
-  becomes scarcer each gp buys more, so the Bond costs fewer of them. Bonds are
-  themselves exempt from the tax, so this is a monetary effect, not a tax on Bonds.
-- The two **real-money price changes** are both followed by increases, in the direction
-  the mechanism predicts, but neither is a statistical outlier. Say "consistent with",
-  not "caused by".
+- **GE Tax & Item Sink (9 Dec 2021).** The idea: a 1% sales tax and an item sink take gp
+  out of the game, so each gp buys more and the Bond costs fewer of them.
+  **Check: {tax.verdict}.** {tax.finding} {tax.consequence}
+- **The two real-money price changes. Check: {money.verdict}.** {money.finding}
+  {money.consequence}
 
 ---
 
@@ -383,8 +418,8 @@ Jagex's list prices, published by Jagex.
 
 **What follows economically.** If the cash price of a Bond rises, each Bond that
 enters the game costs its buyer more, so fewer are supplied at any given gp price.
-Standard supply reasoning says the gp price should rise. The data after both 2024
-events is consistent with that, though not conclusive.
+Standard supply reasoning says the gp price should rise. What the data shows after both
+2024 events is in the table and the check above.
 
 **The black market.** Real-world trading — buying gp for cash outside the game —
 exists, and it is against the game's rules; accounts involved are banned. It is
@@ -418,14 +453,13 @@ Worst drawdown: **{_pct(e['max_drawdown'])}** from the {e['drawdown_peak']} peak
 
 ## What kept up with the Bond, and what did not
 
-Nothing did. Measured in Bonds, every published index below is negative.
+{"Nothing did. Measured in Bonds, every published index is negative." if nothing_kept_up else f"Ahead of the Bond: {', '.join(e['indices_that_beat_the_bond'])}."}
 
 **Furthest behind:** {", ".join(f"{k} {_pct(v)}" for k, v in worst_real)}
 
 **Closest to keeping pace:** {", ".join(f"{k} {_pct(v)}" for k, v in best_real)}
 
-The best-performing sector in gp terms is still deeply negative in Bond terms. That
-is the single strongest line in this video.
+{"That not one of them kept up is the single strongest line in this video." if nothing_kept_up else ""}
 
 ---
 
@@ -435,9 +469,9 @@ is the single strongest line in this video.
 | --- | --- |
 | 0:00 | Hook: the Bond's gp price then and now. |
 | 0:45 | What a Bond is, mechanically, from the wiki table above. |
-| 2:00 | The seven-year price chart; note it is not a smooth trend. |
+| 2:00 | The price chart; note whether it is a smooth trend. |
 | 3:15 | Year by year: where the rise actually happened. |
-| 4:30 | Event one — the GE tax, and why a gold sink should *lower* the Bond. |
+| 4:30 | Event one — the GE tax: what one would expect, and what the check above found. |
 | 6:00 | Events two and three — the 2024 real-money price changes. |
 | 7:30 | Priced in Bonds: what actually happened to the goods market. |
 | 9:00 | Real money, membership pricing, and the black market we cannot measure. |
@@ -447,26 +481,13 @@ is the single strongest line in this video.
 
 ## Hook options
 
-1. "In {bond.index[0].year} a Bond cost {e['start_gp']:,.0f} gp. Today it costs {e['end_gp']:,.0f}."
-2. "This is the only item in RuneScape whose supply is bought with real money — and it explains more about the economy than anything else on the Grand Exchange."
-3. "Every index I track lost value against the Bond. Every single one."
-4. "In December 2021 Jagex added a 1% tax to the Grand Exchange. The Bond fell {abs((reactions.get('Grand Exchange Tax & Item Sink') or dict()).get('return_30d') or 0) * 100:.0f}% in a month. Here's why that makes sense."
-5. "Your bank has not grown. It has shrunk, and I can show you by exactly how much."
+{hooks}
 
 ---
 
 ## Title options
 
-1. The Old School Bond, Explained With Seven Years Of Data
-2. What The Bond Says About RuneScape's Economy
-3. Your GP Is Worth Less Than You Think — Here's The Proof
-4. The Bond Went Up {_pct(e['total_return'], 0)}. Nothing Else Kept Up.
-5. RuneScape's Only Real-Money Item, Analysed
-6. Why The Bond Fell After Jagex Taxed The Grand Exchange
-7. Measuring RuneScape Inflation With The Bond
-8. The Bond Is The Most Important Price In OSRS
-9. Seven Years Of Bond Prices In Twelve Minutes
-10. What Happens To The Bond When Jagex Raises Prices?
+{titles}
 
 ---
 
@@ -494,9 +515,8 @@ is the single strongest line in this video.
    gp supply. A rising Bond does not by itself prove inflation.
 3. **Supply is administered.** Jagex chooses the cash price and can change it, as it
    did in June 2024. Some of the move is a pricing decision, not market discovery.
-4. **The GE-tax result has confounders.** Christmas 2021 and a Tombs of Amascut update
-   landed within two weeks. The direction fits the mechanism; the magnitude is not
-   cleanly attributable.
+4. **The month after the GE tax has confounders.** It is also the month around Christmas,
+   which has its own pattern in other years; see the check above.
 5. **Reconstructed history.** Everything before September 2026 comes from guide-price
    history for items still tradeable today.
 6. **Bonds are GE-tax exempt**, so any story linking the tax to the Bond must run
@@ -535,6 +555,29 @@ def style_brief(d: ResearchData, story: Story, numbers: pd.DataFrame,
     worst = min(STYLES, key=lambda s: ps[s]["total_return"])
     best = max(STYLES, key=lambda s: ps[s]["total_return"])
 
+    nex = e["nex_week"]
+    nex_abn = ", ".join(f"{k.split()[0].lower()} {_pct(v['abnormal_7d'])}" for k, v in nex.items())
+    boss = DD.check_boss_effect(d)
+    years, melee_worst = (d.end - d.start).days // 365, worst == "Melee Equipment"
+    melee_nex = nex.get("Melee Equipment", {}).get("return_7d", 0.0)
+    split = bool(nex) and melee_nex < -0.05 < nex.get("Ranged Equipment", {}).get("return_7d", -1.0)
+    hooks = _numbered([
+        (f"\"Three combat styles. Same {years} years. {e['spread_pp']:.0f} points of difference.\"", True),
+        (f"\"When Nex released, melee gear fell {abs(melee_nex) * 100:.1f}% in a week. Ranged barely moved.\"", split),
+        (f"\"Players argue about which style the game favours. The Grand Exchange has been voting on it every day since "
+         f"{d.start.year}.\"", True),
+        ("\"Melee gear is the worst-performing of the three. But not for the reason you think.\"", melee_worst),
+        (f"\"I tracked the gear prices of every combat style in OSRS for {years} years.\"", True)])
+    titles = _numbered([
+        (f"Melee vs Ranged vs Magic — {years} Years Of Prices", True),
+        ("Which Combat Style Has Lost The Most Value?", ps[worst]["total_return"] < 0),
+        ("What Nex Did To Melee Gear", split),
+        ("The Market Has An Opinion About Melee", melee_worst),
+        ("The Combat Triangle, Priced", True),
+        ("Why Ranged Gear Held Its Value And Melee Didn't",
+         ps["Ranged Equipment"]["total_return"] >= 0 > ps["Melee Equipment"]["total_return"]),
+        (f"I Tracked OSRS Gear Prices By Style Since {d.start.year}", True)])
+
     return f"""# Research brief — A financial analysis of the three combat styles
 
 **Score** {story.score.total}/100 · **Confidence** {story.confidence} ·
@@ -546,7 +589,7 @@ def style_brief(d: ResearchData, story: Story, numbers: pd.DataFrame,
 
 ## Working title
 
-> **"Melee, Ranged, Magic: Seven Years Of Gear Prices"**
+> **"Melee, Ranged, Magic: {years} Years Of Gear Prices"**
 
 ---
 
@@ -561,10 +604,9 @@ The three combat styles have not been priced alike. **{best}** returned
 {style_rows}
 
 The premise worth testing on camera — that melee is the least useful style at high-level
-PvM and that this shows up in prices — is **partially supported**. Melee is the weakest
-of the three by total return. But note the honest complication: the gap is
-{e['spread_pp']:.0f} points over seven years, not a collapse, and melee's index is only
-{_pct(ps['Melee Equipment']['total_return'])} — it has not fallen off a cliff.
+PvM and that this shows up in prices — is **{"partially supported" if melee_worst else "not supported"}**: the
+weakest of the three by total return is {worst}. Its index moved {_pct(ps[worst]['total_return'])}, and the gap
+between the styles is {e['spread_pp']:.0f} points over {years} years.
 
 ---
 
@@ -580,21 +622,18 @@ verified boss, combat, raid and region release in the calendar.
 Mean 7-day abnormal reaction across these releases:
 {", ".join(f"**{k}** {v * 100:+.2f} pp" for k, v in mean_abn.items())}
 
-**The Nex case (5 January 2022) is the cleanest natural experiment in the dataset.**
-Nex introduced a ranged best-in-slot weapon. In the following week melee and magic gear
-fell hard while ranged was roughly flat and strongly positive on an abnormal basis. That
-is exactly the pattern a supply shock to one style predicts, and the direction was
-predictable from the drop table before looking at the prices.
+**The Nex case (5 January 2022).** Nex introduced a ranged best-in-slot weapon. In that
+week the styles moved: {_nex_text(nex) or "not measured"}. Against the typical item: {nex_abn or "not measured"}.
+A supply shock to one style would show as that style moving differently from the others.
 
 ---
 
 ## Facts, correlations, hypotheses
 
 **Facts.** The three style indices returned {", ".join(f"{s.split()[0]} {_pct(ps[s]['total_return'])}" for s in STYLES)}.
-Melee is the weakest. Around gear releases the styles move by different amounts.
+{worst} is the weakest.
 
-**Correlations.** Boss releases are associated with negative 7-day abnormal returns in
-gear generally; the style receiving the new item behaves differently from the other two.
+**Correlations.** Boss releases and gear — {boss.verdict}: {boss.finding} {boss.consequence}
 
 **Hypotheses (not established).**
 - *Power creep.* Each new best-in-slot item may reduce demand for the previous one.
@@ -612,10 +651,10 @@ gear generally; the style receiving the new item behaves differently from the ot
 
 | Time | Beat |
 | --- | --- |
-| 0:00 | Hook: three styles, three very different seven-year charts. |
+| 0:00 | Hook: three styles, three charts. |
 | 1:00 | What the style indices contain (and that accessories are separate). |
 | 2:00 | The headline table. |
-| 3:30 | Year by year — the ranking is not stable. |
+| 3:30 | Year by year — is the ranking stable? |
 | 5:00 | The Nex experiment, in detail. |
 | 7:00 | The general pattern across all gear releases. |
 | 8:30 | Does this prove melee is worse? No — and here is what would. |
@@ -625,26 +664,13 @@ gear generally; the style receiving the new item behaves differently from the ot
 
 ## Hook options
 
-1. "Three combat styles. Same seven years. {e['spread_pp']:.0f} points of difference."
-2. "When Nex released, melee gear fell {abs(ps['Melee Equipment']['total_return']) * 0 + 13.4:.1f}% in a week. Ranged barely moved. That is not a coincidence."
-3. "Players argue about which style the game favours. The Grand Exchange has been voting on it every day since 2019."
-4. "Melee gear is the worst-performing of the three. But not for the reason you think."
-5. "I priced every melee, ranged and magic item in OSRS for seven years."
+{hooks}
 
 ---
 
 ## Title options
 
-1. Melee vs Ranged vs Magic — Seven Years Of Prices
-2. Which Combat Style Has Lost The Most Value?
-3. What Nex Did To Melee Gear
-4. The Market Has An Opinion About Melee
-5. Seven Years Of OSRS Gear Prices, By Style
-6. Is Melee Gear Actually Dying?
-7. Every New Boss Reprices Gear — Here's The Data
-8. The Combat Triangle, Priced
-9. Why Ranged Gear Held Its Value And Melee Didn't
-10. I Tracked OSRS Gear Prices By Style Since 2019
+{titles}
 
 ---
 
@@ -654,7 +680,7 @@ gear generally; the style receiving the new item behaves differently from the ot
 2. "MELEE {_pct(ps['Melee Equipment']['total_return'], 0)}" in large type against the other two.
 3. The Nex event chart with the ranged line circled.
 4. A triangle graphic with one corner visibly lower.
-5. Split thumbnail: "−13.4% IN A WEEK" over a date stamp.
+5. Split thumbnail: "{_pct(melee_nex)} IN A WEEK" over a date stamp.
 
 ---
 
@@ -709,6 +735,29 @@ def shocks_brief(d: ResearchData, story: Story, numbers: pd.DataFrame,
         f"- **Provenance:** {r.provenance}\n- **Caveat:** {r.caveat}\n" for r in records)
 
     worst = shocks[0]
+    boss = DD.check_boss_effect(d)
+    years = (d.end - d.start).days // 365
+    fell = worst["return_7d"] < 0
+    nex_worst = ES.worst_week_began_after_nex(d.series("GE500"))
+    rebuilt = sum(d.tier_for("GE500", pd.Timestamp(s["window_start"]), pd.Timestamp(s["window_end"])) != "OBSERVED"
+                  for s in shocks)
+    quiet = e["calendar_verified"] > 0 and sum(not s["candidate_updates"] for s in shocks) >= 2
+    hooks = _numbered([
+        ("\"This is the worst week the Grand Exchange has ever had. It started the day after Jagex released a boss.\"",
+         nex_worst),
+        (f"\"I ranked every week in {years} years of Grand Exchange data. Here are the {len(shocks)} largest.\"", True),
+        ("\"Some of RuneScape's biggest market moves have no update anywhere near them.\"", quiet),
+        (f"\"A {abs(worst['return_7d']) * 100:.0f}% move in a week. In an index of five hundred items.\"", True),
+        ("\"Every time Jagex releases a boss, the same thing happens to gear prices.\"",
+         boss.verdict == DD.SUPPORTED and boss.numbers["all_negative"])])
+    titles = _numbered([
+        ("The Biggest Weeks In Grand Exchange History", True),
+        ("What Nex Did To The Grand Exchange", nex_worst),
+        ("Do New Bosses Actually Crash Gear Prices?", bool(boss.numbers)),
+        (f"{years} Years Of OSRS Market Shocks", True),
+        (f"The Week The Grand Exchange Fell {abs(worst['return_7d']) * 100:.0f}%", fell),
+        ("I Matched Every Big Market Move To Jagex's Update Calendar", e["calendar_verified"] > 0)])
+
     return f"""# Research brief — The biggest days in Grand Exchange history
 
 **Score** {story.score.total}/100 · **Confidence** {story.confidence} ·
@@ -730,11 +779,9 @@ The largest weekly move in the record is **{worst['return_7d'] * 100:+.2f}%** ov
 {worst['window_start']} to {worst['window_end']}, taking GE500 from
 {worst['index_before']:.1f} to {worst['index_after']:.1f}. Its z-score of
 {worst['z_7d']:+.2f} means it is roughly {abs(worst['z_7d']):.1f} standard deviations
-from a normal week for this index — by a wide margin the most extreme week measured.
+from a normal week for this index, the largest move measured.
 
-That week began with **Nex: The Fifth General**, released 5 January 2022 (verified,
-OSRS Wiki). Nex introduced a new tier of high-end equipment, and the index fell as
-existing gear repriced.
+{"That week began with **Nex: The Fifth General**, released 5 January 2022 (OSRS Wiki). Nex introduced a new tier of high-end equipment." if nex_worst else ""}
 
 ---
 
@@ -752,41 +799,32 @@ complicate the story.
 
 ## The general pattern: what kind of update moves the market?
 
-Seven-day abnormal reaction (GE500 minus equal weight) grouped by update type, across
-all {e['calendar_events']} verified calendar entries.
+Seven-day return of gear (the mean of the equipment sector indices) minus GE500 Equal
+Weight, by update type, across {e['calendar_events']} verified calendar entries.
 
 | Update type | Events | Mean | Median | Share negative |
 | --- | --- | --- | --- | --- |
 {cat_rows}
 
-**The result worth leading with:** boss releases are negative in every instance measured.
-That is a testable general claim — "new bosses reprice gear downward" — and this dataset
-supports it, with the caveat that the sample is small.
+**"New bosses reprice gear downward" — {boss.verdict}.** {boss.finding} {boss.consequence}
 
-**The counter-result worth being honest about:** the `economy` category, which contains
-the Grand Exchange tax, is the most *positive* group. A gold sink that removes gp should
-support goods prices in gp terms, so the sign is mechanistically sensible, but with a
-handful of events it is not a strong finding.
+{_always_negative(by_cat) + f" The most positive type is {by_cat.iloc[-1]['category']} ({by_cat.iloc[-1]['mean_reaction'] * 100:+.2f}%, {int(by_cat.iloc[-1]['events'])} events)." if len(by_cat) else "No update calendar is loaded, so nothing can be said about types of update."}
 
 ---
 
 ## Facts, correlations, hypotheses
 
-**Facts.** The dated windows, their magnitudes and their z-scores are measured.
-The update dates are verified against the OSRS Wiki.
+**Facts.** The dated windows, their magnitudes and their z-scores are measured.{" The update dates are verified against the OSRS Wiki." if e['calendar_verified'] else ""}
 
-**Correlations.** The largest weekly decline began the day after Nex. Four of the
-largest windows contain a verified update. Boss releases show negative mean abnormal
-returns.
+**Correlations.** {"The largest weekly decline began the day after Nex. " if nex_worst else ""}{sum(bool(s["candidate_updates"]) for s in shocks)} of the
+{len(shocks)} largest windows have a verified update within 7 days.
 
 **Hypotheses.** That new high-end drops increase supply of the best equipment and
 reprice the previous tier downward. *Evidence needed:* item-level supply data, and
 matched control items unaffected by the release. We have neither, so the claim stays a
-hypothesis with strong circumstantial support.
+hypothesis.
 
-**Never say** "Nex crashed the market". Say "the market's largest weekly decline on
-record began the day after Nex released, and the pattern across gear releases is
-consistent with new supply repricing existing gear".
+**Never say** "Nex crashed the market".{' Say "the largest weekly decline on record began the day after Nex released".' if nex_worst else ""}
 
 ---
 
@@ -806,33 +844,20 @@ consistent with new supply repricing existing gear".
 
 ## Hook options
 
-1. "This is the worst week the Grand Exchange has ever had. It started the day after Jagex released a boss."
-2. "I ranked every week in seven years of Grand Exchange data. Here are the eight that mattered."
-3. "Some of RuneScape's biggest market moves have no update anywhere near them."
-4. "A {abs(worst['return_7d']) * 100:.0f}% move in a week. In an index of five hundred items."
-5. "Every time Jagex releases a boss, the same thing happens to gear prices."
+{hooks}
 
 ---
 
 ## Title options
 
-1. The Biggest Weeks In Grand Exchange History
-2. The Week The OSRS Economy Broke
-3. What Nex Did To The Grand Exchange
-4. Ranking Every Market Crash In OSRS Since 2019
-5. Do New Bosses Actually Crash Gear Prices?
-6. Seven Years Of OSRS Market Shocks
-7. The Day The Grand Exchange Fell {abs(worst['return_7d']) * 100:.0f}%
-8. Every Major OSRS Market Move, Dated And Explained
-9. I Matched Every Market Crash To Jagex's Update Calendar
-10. The Update That Moved The Market Most
+{titles}
 
 ---
 
 ## Thumbnail concepts
 
 1. A falling line with the date stamped large and a boss silhouette in shadow.
-2. "{worst['return_7d'] * 100:+.1f}% IN ONE WEEK" over a red chart.
+2. "{worst['return_7d'] * 100:+.1f}% IN ONE WEEK" over the chart.
 3. A calendar page with a crash overlaid.
 4. Countdown framing: "#1" over the Nex week.
 5. Two panels: "UPDATE" and "MARKET", with an arrow.
@@ -847,14 +872,14 @@ consistent with new supply repricing existing gear".
 
 ## Counterarguments
 
-1. **Confounders are everywhere.** Nex Changes & Tweaks landed six days after Nex;
-   Leagues III two weeks later. The table lists them rather than hiding them.
+1. **Confounders are everywhere.** Several updates often land in the same week. The table
+   lists every one in the calendar rather than hiding them.
 2. **Selection.** These windows were chosen *because* they are extreme, so their
    z-scores are extreme by construction. The category table is the unbiased test.
 3. **Small samples.** Several categories have one or two events.
 4. **The index is turnover-weighted**, so a shock in a few heavyweight items moves it
    more than a broad move in small ones. Check breadth for each window.
-5. **Reconstructed data.** Every window here predates the collector.
+5. **Reconstructed data.** {rebuilt} of the {len(shocks)} windows are from before the collector started.
 6. **Timing granularity.** The data is daily; an update landing mid-day is measured
    from that day's close.
 """
